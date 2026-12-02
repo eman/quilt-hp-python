@@ -1045,6 +1045,144 @@ WIFI_STATE_GROUP_HANDSHAKE: WifiConnectionState.ValueType  # 9
 WIFI_STATE_WPA_COMPLETED: WifiConnectionState.ValueType  # 10
 Global___WifiConnectionState: _TypeAlias = WifiConnectionState  # noqa: Y015
 
+class _AirHandlingUnitPrototypeAuxHeatEquipment:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _AirHandlingUnitPrototypeAuxHeatEquipmentEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_AirHandlingUnitPrototypeAuxHeatEquipment.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    AIR_HANDLING_UNIT_PROTOTYPE_AUX_HEAT_EQUIPMENT_UNSPECIFIED: _AirHandlingUnitPrototypeAuxHeatEquipment.ValueType  # 0
+    AIR_HANDLING_UNIT_PROTOTYPE_AUX_HEAT_EQUIPMENT_NONE: _AirHandlingUnitPrototypeAuxHeatEquipment.ValueType  # 1
+    AIR_HANDLING_UNIT_PROTOTYPE_AUX_HEAT_EQUIPMENT_ELECTRIC_HEAT_KIT: _AirHandlingUnitPrototypeAuxHeatEquipment.ValueType  # 2
+
+class AirHandlingUnitPrototypeAuxHeatEquipment(_AirHandlingUnitPrototypeAuxHeatEquipment, metaclass=_AirHandlingUnitPrototypeAuxHeatEquipmentEnumTypeWrapper):
+    """app 1.0.35: installer-entered accessory wiring for an air handler ("prototype" in the app's
+    proto names). Each terminal pair on the AHU control board records what is wired to it.
+    Enum value names are confirmed against the app; message/enum type names follow the iOS app data classes
+    (AirHandlingUnitPrototype, ...PrototypeData, ...PrototypeAccessoryTerminals).
+    """
+
+AIR_HANDLING_UNIT_PROTOTYPE_AUX_HEAT_EQUIPMENT_UNSPECIFIED: AirHandlingUnitPrototypeAuxHeatEquipment.ValueType  # 0
+AIR_HANDLING_UNIT_PROTOTYPE_AUX_HEAT_EQUIPMENT_NONE: AirHandlingUnitPrototypeAuxHeatEquipment.ValueType  # 1
+AIR_HANDLING_UNIT_PROTOTYPE_AUX_HEAT_EQUIPMENT_ELECTRIC_HEAT_KIT: AirHandlingUnitPrototypeAuxHeatEquipment.ValueType  # 2
+Global___AirHandlingUnitPrototypeAuxHeatEquipment: _TypeAlias = AirHandlingUnitPrototypeAuxHeatEquipment  # noqa: Y015
+
+class _AirHandlingUnitPrototypeFloatSwitchEquipment:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _AirHandlingUnitPrototypeFloatSwitchEquipmentEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    AIR_HANDLING_UNIT_PROTOTYPE_FLOAT_SWITCH_EQUIPMENT_UNSPECIFIED: _AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType  # 0
+    AIR_HANDLING_UNIT_PROTOTYPE_FLOAT_SWITCH_EQUIPMENT_NONE: _AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType  # 1
+    AIR_HANDLING_UNIT_PROTOTYPE_FLOAT_SWITCH_EQUIPMENT_CONDENSATE_FLOAT_SWITCH: _AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType  # 2
+
+class AirHandlingUnitPrototypeFloatSwitchEquipment(_AirHandlingUnitPrototypeFloatSwitchEquipment, metaclass=_AirHandlingUnitPrototypeFloatSwitchEquipmentEnumTypeWrapper): ...
+
+AIR_HANDLING_UNIT_PROTOTYPE_FLOAT_SWITCH_EQUIPMENT_UNSPECIFIED: AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType  # 0
+AIR_HANDLING_UNIT_PROTOTYPE_FLOAT_SWITCH_EQUIPMENT_NONE: AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType  # 1
+AIR_HANDLING_UNIT_PROTOTYPE_FLOAT_SWITCH_EQUIPMENT_CONDENSATE_FLOAT_SWITCH: AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType  # 2
+Global___AirHandlingUnitPrototypeFloatSwitchEquipment: _TypeAlias = AirHandlingUnitPrototypeFloatSwitchEquipment  # noqa: Y015
+
+class _AirHandlingUnitPrototypeVent24v1Equipment:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _AirHandlingUnitPrototypeVent24v1EquipmentEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_AirHandlingUnitPrototypeVent24v1Equipment.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_UNSPECIFIED: _AirHandlingUnitPrototypeVent24v1Equipment.ValueType  # 0
+    AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_NONE: _AirHandlingUnitPrototypeVent24v1Equipment.ValueType  # 1
+    AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_ERV: _AirHandlingUnitPrototypeVent24v1Equipment.ValueType  # 2
+    AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_HRV: _AirHandlingUnitPrototypeVent24v1Equipment.ValueType  # 3
+
+class AirHandlingUnitPrototypeVent24v1Equipment(_AirHandlingUnitPrototypeVent24v1Equipment, metaclass=_AirHandlingUnitPrototypeVent24v1EquipmentEnumTypeWrapper): ...
+
+AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_UNSPECIFIED: AirHandlingUnitPrototypeVent24v1Equipment.ValueType  # 0
+AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_NONE: AirHandlingUnitPrototypeVent24v1Equipment.ValueType  # 1
+AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_ERV: AirHandlingUnitPrototypeVent24v1Equipment.ValueType  # 2
+AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_HRV: AirHandlingUnitPrototypeVent24v1Equipment.ValueType  # 3
+Global___AirHandlingUnitPrototypeVent24v1Equipment: _TypeAlias = AirHandlingUnitPrototypeVent24v1Equipment  # noqa: Y015
+
+class _AirHandlingUnitPrototypeVent24v2Equipment:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _AirHandlingUnitPrototypeVent24v2EquipmentEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_AirHandlingUnitPrototypeVent24v2Equipment.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_2_EQUIPMENT_UNSPECIFIED: _AirHandlingUnitPrototypeVent24v2Equipment.ValueType  # 0
+    AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_2_EQUIPMENT_NONE: _AirHandlingUnitPrototypeVent24v2Equipment.ValueType  # 1
+    AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_2_EQUIPMENT_FRESH_AIR_DAMPER: _AirHandlingUnitPrototypeVent24v2Equipment.ValueType  # 2
+
+class AirHandlingUnitPrototypeVent24v2Equipment(_AirHandlingUnitPrototypeVent24v2Equipment, metaclass=_AirHandlingUnitPrototypeVent24v2EquipmentEnumTypeWrapper): ...
+
+AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_2_EQUIPMENT_UNSPECIFIED: AirHandlingUnitPrototypeVent24v2Equipment.ValueType  # 0
+AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_2_EQUIPMENT_NONE: AirHandlingUnitPrototypeVent24v2Equipment.ValueType  # 1
+AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_2_EQUIPMENT_FRESH_AIR_DAMPER: AirHandlingUnitPrototypeVent24v2Equipment.ValueType  # 2
+Global___AirHandlingUnitPrototypeVent24v2Equipment: _TypeAlias = AirHandlingUnitPrototypeVent24v2Equipment  # noqa: Y015
+
+class _AirHandlingUnitPrototypeHumidityEquipment:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _AirHandlingUnitPrototypeHumidityEquipmentEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_AirHandlingUnitPrototypeHumidityEquipment.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_UNSPECIFIED: _AirHandlingUnitPrototypeHumidityEquipment.ValueType  # 0
+    AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_NONE: _AirHandlingUnitPrototypeHumidityEquipment.ValueType  # 1
+    AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_HUMIDIFIER: _AirHandlingUnitPrototypeHumidityEquipment.ValueType  # 2
+    AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_DEHUMIDIFIER: _AirHandlingUnitPrototypeHumidityEquipment.ValueType  # 3
+
+class AirHandlingUnitPrototypeHumidityEquipment(_AirHandlingUnitPrototypeHumidityEquipment, metaclass=_AirHandlingUnitPrototypeHumidityEquipmentEnumTypeWrapper): ...
+
+AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_UNSPECIFIED: AirHandlingUnitPrototypeHumidityEquipment.ValueType  # 0
+AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_NONE: AirHandlingUnitPrototypeHumidityEquipment.ValueType  # 1
+AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_HUMIDIFIER: AirHandlingUnitPrototypeHumidityEquipment.ValueType  # 2
+AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_DEHUMIDIFIER: AirHandlingUnitPrototypeHumidityEquipment.ValueType  # 3
+Global___AirHandlingUnitPrototypeHumidityEquipment: _TypeAlias = AirHandlingUnitPrototypeHumidityEquipment  # noqa: Y015
+
+class _AirHandlingUnitPrototypeAccessory24vEquipment:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _AirHandlingUnitPrototypeAccessory24vEquipmentEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_AirHandlingUnitPrototypeAccessory24vEquipment.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_UNSPECIFIED: _AirHandlingUnitPrototypeAccessory24vEquipment.ValueType  # 0
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_NONE: _AirHandlingUnitPrototypeAccessory24vEquipment.ValueType  # 1
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_UV_LAMP: _AirHandlingUnitPrototypeAccessory24vEquipment.ValueType  # 2
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_HUMIDIFIER: _AirHandlingUnitPrototypeAccessory24vEquipment.ValueType  # 3
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_BOOSTER_FAN: _AirHandlingUnitPrototypeAccessory24vEquipment.ValueType  # 4
+
+class AirHandlingUnitPrototypeAccessory24vEquipment(_AirHandlingUnitPrototypeAccessory24vEquipment, metaclass=_AirHandlingUnitPrototypeAccessory24vEquipmentEnumTypeWrapper): ...
+
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_UNSPECIFIED: AirHandlingUnitPrototypeAccessory24vEquipment.ValueType  # 0
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_NONE: AirHandlingUnitPrototypeAccessory24vEquipment.ValueType  # 1
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_UV_LAMP: AirHandlingUnitPrototypeAccessory24vEquipment.ValueType  # 2
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_HUMIDIFIER: AirHandlingUnitPrototypeAccessory24vEquipment.ValueType  # 3
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_BOOSTER_FAN: AirHandlingUnitPrototypeAccessory24vEquipment.ValueType  # 4
+Global___AirHandlingUnitPrototypeAccessory24vEquipment: _TypeAlias = AirHandlingUnitPrototypeAccessory24vEquipment  # noqa: Y015
+
+class _AirHandlingUnitPrototypeAccessoryDryEquipment:
+    ValueType = _typing.NewType("ValueType", _builtins.int)
+    V: _TypeAlias = ValueType  # noqa: Y015
+
+class _AirHandlingUnitPrototypeAccessoryDryEquipmentEnumTypeWrapper(_enum_type_wrapper._EnumTypeWrapper[_AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType], _builtins.type):
+    DESCRIPTOR: _descriptor.EnumDescriptor
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_UNSPECIFIED: _AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 0
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_NONE: _AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 1
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_ELECTRONIC_AIR_CLEANER: _AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 2
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_VENTILATOR_BOOST: _AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 3
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_HUMIDIFIER: _AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 4
+    AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_DEHUMIDIFIER: _AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 5
+
+class AirHandlingUnitPrototypeAccessoryDryEquipment(_AirHandlingUnitPrototypeAccessoryDryEquipment, metaclass=_AirHandlingUnitPrototypeAccessoryDryEquipmentEnumTypeWrapper): ...
+
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_UNSPECIFIED: AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 0
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_NONE: AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 1
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_ELECTRONIC_AIR_CLEANER: AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 2
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_VENTILATOR_BOOST: AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 3
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_HUMIDIFIER: AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 4
+AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_DEHUMIDIFIER: AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType  # 5
+Global___AirHandlingUnitPrototypeAccessoryDryEquipment: _TypeAlias = AirHandlingUnitPrototypeAccessoryDryEquipment  # noqa: Y015
+
 class _NotificationType:
     ValueType = _typing.NewType("ValueType", _builtins.int)
     V: _TypeAlias = ValueType  # noqa: Y015
@@ -1522,18 +1660,24 @@ class SpaceOccupancy(_message.Message):
 
     UPDATED_TS_FIELD_NUMBER: _builtins.int
     OCCUPANCY_STATE_FIELD_NUMBER: _builtins.int
+    OCCUPANCY_STATE_CHANGED_TS_FIELD_NUMBER: _builtins.int
     occupancy_state: Global___OccupancyState.ValueType
     @_builtins.property
     def updated_ts(self) -> _timestamp_pb2.Timestamp: ...
+    @_builtins.property
+    def occupancy_state_changed_ts(self) -> _timestamp_pb2.Timestamp:
+        """app 1.0.35: new; when occupancy_state last changed (seen live 2026-12-02)"""
+
     def __init__(
         self,
         *,
         updated_ts: _timestamp_pb2.Timestamp | None = ...,
         occupancy_state: Global___OccupancyState.ValueType = ...,
+        occupancy_state_changed_ts: _timestamp_pb2.Timestamp | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["updated_ts", b"updated_ts"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["occupancy_state_changed_ts", b"occupancy_state_changed_ts", "updated_ts", b"updated_ts"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["occupancy_state", b"occupancy_state", "updated_ts", b"updated_ts"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["occupancy_state", b"occupancy_state", "occupancy_state_changed_ts", b"occupancy_state_changed_ts", "updated_ts", b"updated_ts"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -2308,11 +2452,16 @@ class IndoorUnitTestState(_message.Message):
     TEST_MODE_FIELD_NUMBER: _builtins.int
     TEST_COORDINATION_FIELD_NUMBER: _builtins.int
     TEST_PHASE_FIELD_NUMBER: _builtins.int
+    TEST_MODE_CHANGED_TS_FIELD_NUMBER: _builtins.int
     test_mode: Global___IndoorUnitTestMode.ValueType
     test_coordination: Global___IndoorUnitTestCoordination.ValueType
     test_phase: Global___IndoorUnitTestPhase.ValueType
     @_builtins.property
     def updated_ts(self) -> _timestamp_pb2.Timestamp: ...
+    @_builtins.property
+    def test_mode_changed_ts(self) -> _timestamp_pb2.Timestamp:
+        """app 1.0.35: new; when test_mode last changed"""
+
     def __init__(
         self,
         *,
@@ -2320,10 +2469,11 @@ class IndoorUnitTestState(_message.Message):
         test_mode: Global___IndoorUnitTestMode.ValueType = ...,
         test_coordination: Global___IndoorUnitTestCoordination.ValueType = ...,
         test_phase: Global___IndoorUnitTestPhase.ValueType = ...,
+        test_mode_changed_ts: _timestamp_pb2.Timestamp | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["updated_ts", b"updated_ts"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["test_mode_changed_ts", b"test_mode_changed_ts", "updated_ts", b"updated_ts"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["test_coordination", b"test_coordination", "test_mode", b"test_mode", "test_phase", b"test_phase", "updated_ts", b"updated_ts"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["test_coordination", b"test_coordination", "test_mode", b"test_mode", "test_mode_changed_ts", b"test_mode_changed_ts", "test_phase", b"test_phase", "updated_ts", b"updated_ts"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -3026,12 +3176,20 @@ class RemoteSensorState(_message.Message):
     UPDATED_TS_FIELD_NUMBER: _builtins.int
     BATTERY_LEVEL_PERCENT_FIELD_NUMBER: _builtins.int
     SIGNAL_LEVEL_DBM_FIELD_NUMBER: _builtins.int
+    MEASUREMENT_CHANGED_TS_FIELD_NUMBER: _builtins.int
+    SEQUENCE_NUMBER_FIELD_NUMBER: _builtins.int
     ambient_temperature_c: _builtins.float
     humidity_percent: _builtins.float
     battery_level_percent: _builtins.float
     signal_level_dbm: _builtins.int
+    sequence_number: _builtins.int
+    """app 1.0.35: new; sensor report counter"""
     @_builtins.property
     def updated_ts(self) -> _timestamp_pb2.Timestamp: ...
+    @_builtins.property
+    def measurement_changed_ts(self) -> _timestamp_pb2.Timestamp:
+        """app 1.0.35: new; time of the last new reading"""
+
     def __init__(
         self,
         *,
@@ -3040,10 +3198,12 @@ class RemoteSensorState(_message.Message):
         updated_ts: _timestamp_pb2.Timestamp | None = ...,
         battery_level_percent: _builtins.float = ...,
         signal_level_dbm: _builtins.int = ...,
+        measurement_changed_ts: _timestamp_pb2.Timestamp | None = ...,
+        sequence_number: _builtins.int = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["updated_ts", b"updated_ts"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["measurement_changed_ts", b"measurement_changed_ts", "updated_ts", b"updated_ts"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["ambient_temperature_c", b"ambient_temperature_c", "battery_level_percent", b"battery_level_percent", "humidity_percent", b"humidity_percent", "signal_level_dbm", b"signal_level_dbm", "updated_ts", b"updated_ts"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["ambient_temperature_c", b"ambient_temperature_c", "battery_level_percent", b"battery_level_percent", "humidity_percent", b"humidity_percent", "measurement_changed_ts", b"measurement_changed_ts", "sequence_number", b"sequence_number", "signal_level_dbm", b"signal_level_dbm", "updated_ts", b"updated_ts"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -3909,12 +4069,102 @@ class AirHandlingUnitFanControls(_message.Message):
 Global___AirHandlingUnitFanControls: _TypeAlias = AirHandlingUnitFanControls  # noqa: Y015
 
 @_typing.final
+class AirHandlingUnitPrototypeAccessoryTerminals(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    AUX_HEAT_24V_FIELD_NUMBER: _builtins.int
+    FLOAT_1_FIELD_NUMBER: _builtins.int
+    FLOAT_2_FIELD_NUMBER: _builtins.int
+    VENT_24V_1_FIELD_NUMBER: _builtins.int
+    VENT_24V_2_FIELD_NUMBER: _builtins.int
+    HUMIDITY_24V_FIELD_NUMBER: _builtins.int
+    HUMIDITY_DRY_FIELD_NUMBER: _builtins.int
+    ACCESSORY_24V_FIELD_NUMBER: _builtins.int
+    ACCESSORY_DRY_FIELD_NUMBER: _builtins.int
+    aux_heat_24v: Global___AirHandlingUnitPrototypeAuxHeatEquipment.ValueType
+    float_1: Global___AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType
+    float_2: Global___AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType
+    vent_24v_1: Global___AirHandlingUnitPrototypeVent24v1Equipment.ValueType
+    vent_24v_2: Global___AirHandlingUnitPrototypeVent24v2Equipment.ValueType
+    humidity_24v: Global___AirHandlingUnitPrototypeHumidityEquipment.ValueType
+    humidity_dry: Global___AirHandlingUnitPrototypeHumidityEquipment.ValueType
+    accessory_24v: Global___AirHandlingUnitPrototypeAccessory24vEquipment.ValueType
+    """"Accessory · 24V/COM" """
+    accessory_dry: Global___AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType
+    """"Accessory · DRY 1/DRY 2" """
+    def __init__(
+        self,
+        *,
+        aux_heat_24v: Global___AirHandlingUnitPrototypeAuxHeatEquipment.ValueType = ...,
+        float_1: Global___AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType = ...,
+        float_2: Global___AirHandlingUnitPrototypeFloatSwitchEquipment.ValueType = ...,
+        vent_24v_1: Global___AirHandlingUnitPrototypeVent24v1Equipment.ValueType = ...,
+        vent_24v_2: Global___AirHandlingUnitPrototypeVent24v2Equipment.ValueType = ...,
+        humidity_24v: Global___AirHandlingUnitPrototypeHumidityEquipment.ValueType = ...,
+        humidity_dry: Global___AirHandlingUnitPrototypeHumidityEquipment.ValueType = ...,
+        accessory_24v: Global___AirHandlingUnitPrototypeAccessory24vEquipment.ValueType = ...,
+        accessory_dry: Global___AirHandlingUnitPrototypeAccessoryDryEquipment.ValueType = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["accessory_24v", b"accessory_24v", "accessory_dry", b"accessory_dry", "aux_heat_24v", b"aux_heat_24v", "float_1", b"float_1", "float_2", b"float_2", "humidity_24v", b"humidity_24v", "humidity_dry", b"humidity_dry", "vent_24v_1", b"vent_24v_1", "vent_24v_2", b"vent_24v_2"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___AirHandlingUnitPrototypeAccessoryTerminals: _TypeAlias = AirHandlingUnitPrototypeAccessoryTerminals  # noqa: Y015
+
+@_typing.final
+class AirHandlingUnitPrototypeData(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    ACCESSORY_TERMINALS_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def accessory_terminals(self) -> Global___AirHandlingUnitPrototypeAccessoryTerminals: ...
+    def __init__(
+        self,
+        *,
+        accessory_terminals: Global___AirHandlingUnitPrototypeAccessoryTerminals | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["accessory_terminals", b"accessory_terminals"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["accessory_terminals", b"accessory_terminals"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___AirHandlingUnitPrototypeData: _TypeAlias = AirHandlingUnitPrototypeData  # noqa: Y015
+
+@_typing.final
+class AirHandlingUnitPrototype(_message.Message):
+    DESCRIPTOR: _descriptor.Descriptor
+
+    UPDATED_TS_FIELD_NUMBER: _builtins.int
+    PROTOTYPE_DATA_FIELD_NUMBER: _builtins.int
+    @_builtins.property
+    def updated_ts(self) -> _timestamp_pb2.Timestamp: ...
+    @_builtins.property
+    def prototype_data(self) -> Global___AirHandlingUnitPrototypeData: ...
+    def __init__(
+        self,
+        *,
+        updated_ts: _timestamp_pb2.Timestamp | None = ...,
+        prototype_data: Global___AirHandlingUnitPrototypeData | None = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _typing.Literal["prototype_data", b"prototype_data", "updated_ts", b"updated_ts"]  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["prototype_data", b"prototype_data", "updated_ts", b"updated_ts"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___AirHandlingUnitPrototype: _TypeAlias = AirHandlingUnitPrototype  # noqa: Y015
+
+@_typing.final
 class AirHandlingUnit(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
     HEADER_FIELD_NUMBER: _builtins.int
     RELATIONSHIPS_FIELD_NUMBER: _builtins.int
     FAN_CONTROLS_FIELD_NUMBER: _builtins.int
+    PROTOTYPE_FIELD_NUMBER: _builtins.int
     @_builtins.property
     def header(self) -> Global___EntityMetadata: ...
     @_builtins.property
@@ -3923,16 +4173,21 @@ class AirHandlingUnit(_message.Message):
 
     @_builtins.property
     def fan_controls(self) -> Global___AirHandlingUnitFanControls: ...
+    @_builtins.property
+    def prototype(self) -> Global___AirHandlingUnitPrototype:
+        """app 1.0.35: new; accessory wiring"""
+
     def __init__(
         self,
         *,
         header: Global___EntityMetadata | None = ...,
         relationships: Global___AirHandlingUnitRelationships | None = ...,
         fan_controls: Global___AirHandlingUnitFanControls | None = ...,
+        prototype: Global___AirHandlingUnitPrototype | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["fan_controls", b"fan_controls", "header", b"header", "relationships", b"relationships"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["fan_controls", b"fan_controls", "header", b"header", "prototype", b"prototype", "relationships", b"relationships"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["fan_controls", b"fan_controls", "header", b"header", "relationships", b"relationships"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["fan_controls", b"fan_controls", "header", b"header", "prototype", b"prototype", "relationships", b"relationships"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -6678,19 +6933,23 @@ class AirHandlingUnitFieldMask(_message.Message):
     INCLUDE_HEADER_FIELD_NUMBER: _builtins.int
     INCLUDE_RELATIONSHIPS_FIELD_NUMBER: _builtins.int
     INCLUDE_FAN_CONTROLS_FIELD_NUMBER: _builtins.int
+    INCLUDE_PROTOTYPE_FIELD_NUMBER: _builtins.int
     include_header: _builtins.bool
     include_relationships: _builtins.bool
     include_fan_controls: _builtins.bool
+    include_prototype: _builtins.bool
+    """app 1.0.35: new"""
     def __init__(
         self,
         *,
         include_header: _builtins.bool = ...,
         include_relationships: _builtins.bool = ...,
         include_fan_controls: _builtins.bool = ...,
+        include_prototype: _builtins.bool = ...,
     ) -> None: ...
     _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["include_fan_controls", b"include_fan_controls", "include_header", b"include_header", "include_relationships", b"include_relationships"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["include_fan_controls", b"include_fan_controls", "include_header", b"include_header", "include_prototype", b"include_prototype", "include_relationships", b"include_relationships"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
@@ -7476,19 +7735,47 @@ class ListIndoorUnitHardwareResponse(_message.Message):
 Global___ListIndoorUnitHardwareResponse: _TypeAlias = ListIndoorUnitHardwareResponse  # noqa: Y015
 
 @_typing.final
+class OutdoorUnitHardwareFieldMask(_message.Message):
+    """name by analogy with the other *HardwareFieldMask"""
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    INCLUDE_HEADER_FIELD_NUMBER: _builtins.int
+    INCLUDE_ATTRIBUTES_FIELD_NUMBER: _builtins.int
+    include_header: _builtins.bool
+    include_attributes: _builtins.bool
+    def __init__(
+        self,
+        *,
+        include_header: _builtins.bool = ...,
+        include_attributes: _builtins.bool = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["include_attributes", b"include_attributes", "include_header", b"include_header"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___OutdoorUnitHardwareFieldMask: _TypeAlias = OutdoorUnitHardwareFieldMask  # noqa: Y015
+
+@_typing.final
 class GetOutdoorUnitHardwareRequest(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
     OBJECT_ID_FIELD_NUMBER: _builtins.int
+    FIELD_MASK_FIELD_NUMBER: _builtins.int
     object_id: _builtins.str
+    @_builtins.property
+    def field_mask(self) -> Global___OutdoorUnitHardwareFieldMask: ...
     def __init__(
         self,
         *,
         object_id: _builtins.str = ...,
+        field_mask: Global___OutdoorUnitHardwareFieldMask | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["field_mask", b"field_mask"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["object_id", b"object_id"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["field_mask", b"field_mask", "object_id", b"object_id"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 

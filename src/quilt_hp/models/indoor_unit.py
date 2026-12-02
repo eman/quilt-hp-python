@@ -308,6 +308,8 @@ class IndoorUnitTestState:
     test_coordination: IndoorUnitTestCoordination
     test_phase: IndoorUnitTestPhase
     updated_at: datetime | None = None
+    test_mode_changed_at: datetime | None = None
+    """When ``test_mode`` last changed (proto field 5, new in app 1.0.35); None if not reported."""
 
 
 @dataclass(slots=True)
@@ -666,6 +668,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
                 IndoorUnitTestPhase, ts.test_phase, IndoorUnitTestPhase.UNSPECIFIED
             ),
             updated_at=timestamp_or_none(getattr(ts, "updated_ts", None)),
+            test_mode_changed_at=timestamp_or_none(getattr(ts, "test_mode_changed_ts", None)),
         )
 
     rel = cast("Any", present_submsg(proto, "relationships"))

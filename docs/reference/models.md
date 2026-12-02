@@ -219,7 +219,8 @@ evaluated the space (the home's root space, or a room whose radar isn't reportin
 @dataclass
 class SpaceOccupancy:
     occupancy_state: OccupancyState
-    updated_at: datetime | None
+    updated_at: datetime | None                  # advances on every evaluation
+    occupancy_state_changed_at: datetime | None  # the last away/return transition (app 1.0.35)
 ```
 
 #### `SpaceControls`
@@ -403,6 +404,7 @@ class IndoorUnitTestState:
     test_coordination: IndoorUnitTestCoordination
     test_phase: IndoorUnitTestPhase
     updated_at: datetime | None
+    test_mode_changed_at: datetime | None    # when test_mode last changed (app 1.0.35)
 ```
 
 `idu.dew_point_c` is the inlet dew point, or `None` when the climate reading is absent or flagged
@@ -598,6 +600,8 @@ class RemoteSensor:
     battery_level_percent: float | None
     signal_level_dbm: int | None
     control_mode: RemoteSensorControlMode
+    measurement_changed_at: datetime | None  # last new reading (app 1.0.35)
+    sequence_number: int | None              # sensor report counter (app 1.0.35)
 ```
 
 ---
@@ -716,9 +720,14 @@ class ControllerRemoteSensor:
     battery_level_percent: float | None
     signal_level_dbm: int | None
     control_mode: RemoteSensorControlMode
+    measurement_changed_at: datetime | None  # last new reading (app 1.0.35)
+    sequence_number: int | None              # sensor report counter (app 1.0.35)
 ```
 
 Temperature, humidity, battery, and signal data exposed by a controller when its remote-sensor mode is enabled.
+
+`measurement_changed_at` marks the sensor's last new reading; the state's update time can advance
+without a new reading. It and `sequence_number` are `None` when the server doesn't report them.
 
 ---
 
@@ -807,6 +816,7 @@ class PartnerDetails:  # an installer partner organisation
     organization_name: str
     tier: str | None
     parent_organization_id: str | None  # parent org, for a partner sub-organisation
+    designation_slug: str | None        # partner-designation link slug; get_partner_details() only
 
 @dataclass
 class PartnerProfile:  # a partner's public contact details

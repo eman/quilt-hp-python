@@ -106,6 +106,13 @@ class PartnerDetails:
     tier: str | None = None
     parent_organization_id: str | None = None
     """The parent organisation, for a partner that is a sub-organisation of another."""
+    designation_slug: str | None = None
+    """Slug of the organisation's partner-designation link (new in app 1.0.35).
+
+    Only :meth:`QuiltClient.get_partner_details` (the signed-in user's own organisation)
+    reports it; the app builds the link homeowners follow to designate this partner from it.
+    None when not reported.
+    """
 
     @classmethod
     def from_proto(cls, proto: object) -> PartnerDetails | None:

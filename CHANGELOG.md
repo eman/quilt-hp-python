@@ -9,6 +9,10 @@
   exists. Returns the same `PartnerProfile` list. Not verified against a live system.
 - **`PartnerDetails.parent_organization_id`** — the parent organisation of a partner that is a
   sub-organisation of another (new proto field in app 1.0.34).
+- **App 1.0.35 fields:** `RemoteSensor` / `ControllerRemoteSensor` `.measurement_changed_at` and
+  `.sequence_number`; `SpaceOccupancy.occupancy_state_changed_at`;
+  `IndoorUnitTestState.test_mode_changed_at`; and `PartnerDetails.designation_slug` (set by
+  `get_partner_details()` only). Each is `None` until the server reports it.
 - **BLE direct control of a Dial** (`quilt_hp.bluetooth.BluetoothControlClient`, optional `ble`
   extra). Reads live climate/damper state and writes setpoint/mode/fan/power straight over
   Bluetooth with no cloud, mirroring the app's installer "Remote Control" tool added in 1.0.34.
@@ -18,6 +22,13 @@
   yet verified against physical hardware** — treat it as experimental.
 
 ### Changed
+- Protos re-synced from app 1.0.35 (versionCode 287). New in the stubs: air-handler accessory wiring
+  (`AirHandlingUnit.prototype` and its `AirHandlingUnitPrototype*` enums, plus
+  `AirHandlingUnitFieldMask.include_prototype`), `OutdoorUnitHardwareFieldMask` on
+  `GetOutdoorUnitHardwareRequest`, and the fields above. The app now calls
+  `DeleteAirHandlingUnit`, `DeleteScheduleWeek` and `GetOutdoorUnitHardware`, which were already in
+  the protos as server-side RPCs. No RPC or field was removed. The BLE control protocol is
+  unchanged.
 - Protos re-synced from app 1.0.34 (versionCode 278). The cloud gRPC surface is unchanged from
   1.0.33 apart from the partner additions above; the update's other substantive work is the local
   BLE control path now implemented above, and firmware-side changes with no app footprint.

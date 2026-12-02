@@ -187,6 +187,7 @@ Both report:
 - `humidity_percent`
 - `battery_level_percent`
 - `signal_level_dbm`
+- `measurement_changed_at`, `sequence_number`: time of the last new reading and the sensor's report counter (proto fields 6 and 7, added in app 1.0.35)
 - `control_mode`: Whether the room is controlled to this sensor's reading
 
 **Python models**: `quilt_hp.models.sensor.RemoteSensor`, `ControllerRemoteSensor`
