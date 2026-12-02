@@ -394,8 +394,15 @@ message InviteSystemOwnerResponse {
 }
 
 message GetLoggedInUserPartnerDetailsRequest {}
+// Name reconstructed; the app copies designation_slug into its partner model as
+// designationLinkSlug (kde.d), the slug for the partner-designation deep link.
+message PartnerDesignationLink {
+  string designation_slug = 1;
+}
+
 message GetLoggedInUserPartnerDetailsResponse {
   PartnerDetails partner_details = 1;
+  PartnerDesignationLink partner_designation = 2;  // app 1.0.35: new; app treats absent as no link
 }
 
 message JoinPartnerOrganizationRequest {
