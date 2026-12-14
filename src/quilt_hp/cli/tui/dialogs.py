@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
+from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
@@ -40,8 +41,8 @@ class ConfirmScreen(ModalScreen[bool]):
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static(self._question, id="confirm-question")
-            yield Static(self._detail, id="confirm-detail")
+            yield Static(self._question, id="confirm-question", markup=False)
+            yield Static(self._detail, id="confirm-detail", markup=False)
             with Horizontal():
                 yield Button("Cancel", id="confirm-cancel")
                 yield Button(self._confirm_label, id="confirm-ok", variant="warning")
@@ -84,7 +85,7 @@ class ValueDialog(ModalScreen[float | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static(self._title)
+            yield Static(self._title, markup=False)
             yield Input(value=f"{self._current:.1f}", id="value-input")
             yield Static(
                 f"{self._low:.0f}–{self._high:.0f} {self._unit} · enter to set, esc to cancel",
@@ -134,7 +135,7 @@ class TextDialog(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static(self._title)
+            yield Static(self._title, markup=False)
             yield Input(value=self._current, id="text-input")
             yield Static("enter to save, esc to cancel", id="text-hint")
             yield Static("", id="text-error")
@@ -197,7 +198,15 @@ class RoomSettingsScreen(ModalScreen[dict[str, float] | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical():
-            yield Static(f"{self._room} settings  [dim](enter or Save applies, esc cancels)[/dim]")
+            # Built as Text, not markup: Textual's escape() misses names like "[ red]" or
+            # "[$primary]" and doubles backslashes.
+            yield Static(
+                Text.assemble(
+                    self._room,
+                    " settings  ",
+                    ("(enter or Save applies, esc cancels)", "dim"),
+                )
+            )
             with VerticalScroll():
                 for title, fields in self._sections:
                     if not fields:
@@ -247,7 +256,7 @@ class RoomSettingsScreen(ModalScreen[dict[str, float] | None]):
         self.dismiss(changed)
 
     def _error(self, message: str) -> None:
-        self.query_one("#settings-error", Static).update(message)
+        self.query_one("#settings-error", Static).update(Text(message))
 
     def action_cancel(self) -> None:
         self.dismiss(None)

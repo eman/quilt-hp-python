@@ -20,10 +20,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 from typing import TYPE_CHECKING, Any
+
+from google.protobuf.message import DecodeError
 
 from quilt_hp._proto import quilt_bluetooth_control_pb2 as ble
 from quilt_hp.exceptions import QuiltBluetoothError
+from quilt_hp.models._helpers import enum_or
 from quilt_hp.models.bluetooth import (
     BluetoothActionResult,
     ChangeCounters,
@@ -40,6 +44,8 @@ from quilt_hp.models.bluetooth import (
 if TYPE_CHECKING:
     from collections.abc import Callable
     from types import TracebackType
+
+    from google.protobuf.message import Message
 
 __all__ = [
     "BluetoothActionResult",
@@ -74,6 +80,15 @@ PHYSICAL_ACCESS_CHALLENGE_UUID = "f323923b-ee46-4296-b0c3-000000000006"
 QUILT_MANUFACTURER_ID = 0x0F60
 
 DEFAULT_ACTION_TIMEOUT = 15.0
+
+
+def _parse[M: Message](msg: M, data: bytes | bytearray, what: str) -> M:
+    """Decode device bytes into *msg*; a malformed payload is a QuiltBluetoothError."""
+    try:
+        msg.ParseFromString(bytes(data))
+    except DecodeError as exc:
+        raise QuiltBluetoothError(f"Malformed {what} from the Dial: {exc}") from exc
+    return msg
 
 
 def _require_bleak() -> Any:
@@ -128,6 +143,13 @@ class BluetoothControlClient:
         self._client: Any = self._bleak.BleakClient(device)
         self._serial: str | None = None
         self._action_responses: asyncio.Queue[bytes] = asyncio.Queue()
+        # One action in flight at a time: responses carry no request id, so
+        # concurrent writes would race on the shared response queue.
+        self._action_lock = asyncio.Lock()
+        # Set when an action was written but its reply never arrived (timeout or
+        # cancellation). The late reply could still land and be mistaken for the
+        # next action's, so further actions are refused until connect() resyncs.
+        self._out_of_sync = False
 
     @property
     def serial(self) -> str | None:
@@ -151,20 +173,40 @@ class BluetoothControlClient:
         await self.disconnect()
 
     async def connect(self) -> None:
-        """Connect, prove physical access, verify the control service, and subscribe."""
-        await self._client.connect()
-        try:
-            challenge = await self._client.read_gatt_char(PHYSICAL_ACCESS_CHALLENGE_UUID)
-            self._serial = bytes(challenge).decode("utf-8", "replace") or None
-            if not self._has_control_service():
-                raise QuiltBluetoothError("Device has no Bluetooth control service")
-            await self._client.start_notify(ACTION_RESPONSE_UUID, self._on_action_response)
-        except QuiltBluetoothError:
-            await self.disconnect()
-            raise
-        except Exception as exc:
-            await self.disconnect()
-            raise QuiltBluetoothError(f"Failed to connect to Dial: {exc}") from exc
+        """Connect, prove physical access, verify the control service, and subscribe.
+
+        Also resynchronizes a client whose previous action got no reply: an existing link is
+        dropped first, so a late reply from that session can never be read as a new one. The
+        out-of-sync guard is cleared only once the old link is confirmed down and the new
+        connection is fully set up; if either step fails, actions stay blocked. An action in
+        flight is allowed to finish first.
+        """
+        # Hold the action lock for the whole teardown and setup: an action still awaiting
+        # its reply finishes (or times out) first, so it can't flag the new link out of sync.
+        async with self._action_lock:
+            if self.is_connected:
+                await self.disconnect()  # best-effort: logs and swallows transport errors
+                if self.is_connected:
+                    raise QuiltBluetoothError(
+                        "Could not drop the existing Dial connection; it is still connected"
+                    )
+            self._drain_action_responses()
+            await self._client.connect()
+            try:
+                challenge = await self._client.read_gatt_char(PHYSICAL_ACCESS_CHALLENGE_UUID)
+                self._serial = bytes(challenge).decode("utf-8", "replace") or None
+                if not self._has_control_service():
+                    raise QuiltBluetoothError("Device has no Bluetooth control service")
+                await self._client.start_notify(ACTION_RESPONSE_UUID, self._on_action_response)
+            except QuiltBluetoothError:
+                await self.disconnect()
+                raise
+            except Exception as exc:
+                await self.disconnect()
+                raise QuiltBluetoothError(f"Failed to connect to Dial: {exc}") from exc
+            # Fresh link, nothing in flight: only now is the session trustworthy again.
+            self._drain_action_responses()
+            self._out_of_sync = False
 
     async def disconnect(self) -> None:
         try:
@@ -179,6 +221,10 @@ class BluetoothControlClient:
         uuids = {str(s.uuid).lower() for s in services}
         return CONTROL_SERVICE_UUID in uuids
 
+    def _drain_action_responses(self) -> None:
+        while not self._action_responses.empty():
+            self._action_responses.get_nowait()
+
     def _on_action_response(self, _char: Any, data: bytearray) -> None:
         self._action_responses.put_nowait(bytes(data))
 
@@ -187,30 +233,32 @@ class BluetoothControlClient:
     async def read_climate_controls(self) -> ClimateControls:
         """The Dial's current control settings."""
         data = await self._client.read_gatt_char(CLIMATE_CONTROLS_UUID)
-        msg = ble.BluetoothClimateControls()
-        msg.ParseFromString(bytes(data))
+        msg = _parse(ble.BluetoothClimateControls(), data, "climate controls")
         return ClimateControls.from_proto(msg)
 
     async def read_climate_state(self) -> ClimateState:
         """What the unit is doing right now."""
         data = await self._client.read_gatt_char(CLIMATE_STATE_UUID)
-        msg = ble.BluetoothClimateState()
-        msg.ParseFromString(bytes(data))
+        msg = _parse(ble.BluetoothClimateState(), data, "climate state")
         return ClimateState.from_proto(msg)
 
     async def read_damper_state(self) -> DamperState:
         """Ducted-zone dampers seen on this device."""
         data = await self._client.read_gatt_char(DAMPER_STATE_UUID)
-        msg = ble.BluetoothDamperState()
-        msg.ParseFromString(bytes(data))
+        msg = _parse(ble.BluetoothDamperState(), data, "damper state")
         return DamperState.from_proto(msg)
 
     async def subscribe_changes(self, callback: Callable[[ChangeCounters], None]) -> None:
         """Call ``callback`` whenever a change-counter bumps; re-read what moved."""
 
         def _on_change(_char: Any, data: bytearray) -> None:
-            msg = ble.BluetoothChangeCounters()
-            msg.ParseFromString(bytes(data))
+            # Runs inside bleak's notification dispatch: a malformed packet must
+            # not raise there, so drop it with a warning.
+            try:
+                msg = _parse(ble.BluetoothChangeCounters(), data, "change counters")
+            except QuiltBluetoothError:
+                logger.warning("Ignoring malformed change-counter notification", exc_info=True)
+                return
             callback(ChangeCounters.from_proto(msg))
 
         await self._client.start_notify(CHANGE_COUNTERS_UUID, _on_change)
@@ -240,6 +288,9 @@ class BluetoothControlClient:
         """Set heat and/or cool setpoints in Celsius; omit either to leave it unchanged."""
         if heat_c is None and cool_c is None:
             raise ValueError("set_temperatures needs at least one of heat_c or cool_c")
+        for name, value in (("heat_c", heat_c), ("cool_c", cool_c)):
+            if value is not None and not math.isfinite(value):
+                raise ValueError(f"{name} must be a finite number, got {value!r}")
         setpoints = ble.BluetoothActionRequest.SetTemperatureSetpoints()
         if heat_c is not None:
             setpoints.heat_setpoint_c = heat_c
@@ -249,6 +300,8 @@ class BluetoothControlClient:
 
     async def set_fan_speed(self, mode: FanSpeedMode, percent: int | None = None) -> None:
         """Set the fan to AUTO, or to PERCENT with a 0–100 level."""
+        if percent is not None and not 0 <= percent <= 100:
+            raise ValueError(f"percent must be between 0 and 100, got {percent!r}")
         set_fan = ble.BluetoothActionRequest.SetFanSpeed(mode=ble.FanSpeedMode.ValueType(mode))
         if percent is not None:
             set_fan.fan_speed_percent = percent
@@ -256,16 +309,27 @@ class BluetoothControlClient:
 
     async def _submit(self, request: ble.BluetoothActionRequest) -> None:
         """Write one action and wait for the device's response notification."""
-        while not self._action_responses.empty():  # drop any stale response
-            self._action_responses.get_nowait()
-        await self._client.write_gatt_char(ACTION_REQUEST_UUID, request.SerializeToString())
-        try:
-            raw = await asyncio.wait_for(self._action_responses.get(), self._action_timeout)
-        except TimeoutError as exc:
-            raise QuiltBluetoothError("No action response from the Dial") from exc
-        response = ble.BluetoothActionResponse()
-        response.ParseFromString(raw)
-        result = BluetoothActionResult(response.result)
+        async with self._action_lock:
+            if self._out_of_sync:
+                raise QuiltBluetoothError(
+                    "An earlier action got no response from the Dial; "
+                    "call connect() to resynchronize before sending another"
+                )
+            self._drain_action_responses()
+            try:
+                await self._client.write_gatt_char(
+                    ACTION_REQUEST_UUID, request.SerializeToString()
+                )
+                raw = await asyncio.wait_for(self._action_responses.get(), self._action_timeout)
+            except BaseException as exc:
+                # The write may have reached the Dial, so its reply may still come.
+                # Invalidate the session before the lock is released.
+                self._out_of_sync = True
+                if isinstance(exc, TimeoutError):
+                    raise QuiltBluetoothError("No action response from the Dial") from exc
+                raise
+        response = _parse(ble.BluetoothActionResponse(), raw, "action response")
+        result = enum_or(BluetoothActionResult, response.result, BluetoothActionResult.UNSPECIFIED)
         if result != BluetoothActionResult.OK:
             detail = f": {response.message}" if response.message else ""
             raise QuiltBluetoothError(

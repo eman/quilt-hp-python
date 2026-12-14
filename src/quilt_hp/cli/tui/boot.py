@@ -49,8 +49,8 @@ class BootErrorScreen(Screen[None]):
     def compose(self) -> ComposeResult:
         with Container(id="boot-error-container"):
             yield Label("✗ Failed to start", id="boot-error-title")
-            yield Label(self._message, id="boot-error-message")
-            yield Label(f"{self._hint}\nPress q to quit.", id="boot-error-hint")
+            yield Label(self._message, id="boot-error-message", markup=False)
+            yield Label(f"{self._hint}\nPress q to quit.", id="boot-error-hint", markup=False)
 
 
 class OtpScreen(ModalScreen[str]):
@@ -65,6 +65,7 @@ class OtpScreen(ModalScreen[str]):
             yield Label(
                 f"✉ A one-time code was sent to {self._email}.\nEnter it below:",
                 id="otp-label",
+                markup=False,
             )
             yield Input(placeholder="123456", id="otp-input")
 

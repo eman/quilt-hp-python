@@ -89,7 +89,7 @@ def room_summary(v: RoomView, use_f: bool) -> Text:
         lines.append(Text(f"Dial ⚠ offline {v.dial_age}", style="bold red"))
     elif v.dial_online:
         display = "–"
-        if v.dial_display not in (None, ControllerViewState.UNSPECIFIED):
+        if v.dial_display is not None and v.dial_display != ControllerViewState.UNSPECIFIED:
             display = v.dial_display.name.title()
             if v.dial_brightness:
                 display += f" {v.dial_brightness:.0%}"
