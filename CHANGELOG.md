@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-14
+
+Bug fixes from a security review of the CLI, TUI and BLE client: `--output json` is valid JSON
+again, names containing `[`/`]` no longer crash or garble the CLI and TUI, and the BLE client
+handles malformed or late replies from a Dial safely. Also adds experimental BLE direct control
+and an address-based partner lookup from app 1.0.34.
+
+Upgrade notes: the `cli` extra now requires `textual>=4.0`.
+
 ### Added
 - **`QuiltClient.list_partner_organizations_for_address(postal_code, country_code)`** — looks up
   certified installer partners by address without needing a system, the address-based counterpart
