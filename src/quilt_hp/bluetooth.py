@@ -178,31 +178,35 @@ class BluetoothControlClient:
         Also resynchronizes a client whose previous action got no reply: an existing link is
         dropped first, so a late reply from that session can never be read as a new one. The
         out-of-sync guard is cleared only once the old link is confirmed down and the new
-        connection is fully set up; if either step fails, actions stay blocked.
+        connection is fully set up; if either step fails, actions stay blocked. An action in
+        flight is allowed to finish first.
         """
-        if self.is_connected:
-            await self.disconnect()  # best-effort: logs and swallows transport errors
+        # Hold the action lock for the whole teardown and setup: an action still awaiting
+        # its reply finishes (or times out) first, so it can't flag the new link out of sync.
+        async with self._action_lock:
             if self.is_connected:
-                raise QuiltBluetoothError(
-                    "Could not drop the existing Dial connection; it is still connected"
-                )
-        self._drain_action_responses()
-        await self._client.connect()
-        try:
-            challenge = await self._client.read_gatt_char(PHYSICAL_ACCESS_CHALLENGE_UUID)
-            self._serial = bytes(challenge).decode("utf-8", "replace") or None
-            if not self._has_control_service():
-                raise QuiltBluetoothError("Device has no Bluetooth control service")
-            await self._client.start_notify(ACTION_RESPONSE_UUID, self._on_action_response)
-        except QuiltBluetoothError:
-            await self.disconnect()
-            raise
-        except Exception as exc:
-            await self.disconnect()
-            raise QuiltBluetoothError(f"Failed to connect to Dial: {exc}") from exc
-        # Fresh link, nothing in flight: only now is the session trustworthy again.
-        self._drain_action_responses()
-        self._out_of_sync = False
+                await self.disconnect()  # best-effort: logs and swallows transport errors
+                if self.is_connected:
+                    raise QuiltBluetoothError(
+                        "Could not drop the existing Dial connection; it is still connected"
+                    )
+            self._drain_action_responses()
+            await self._client.connect()
+            try:
+                challenge = await self._client.read_gatt_char(PHYSICAL_ACCESS_CHALLENGE_UUID)
+                self._serial = bytes(challenge).decode("utf-8", "replace") or None
+                if not self._has_control_service():
+                    raise QuiltBluetoothError("Device has no Bluetooth control service")
+                await self._client.start_notify(ACTION_RESPONSE_UUID, self._on_action_response)
+            except QuiltBluetoothError:
+                await self.disconnect()
+                raise
+            except Exception as exc:
+                await self.disconnect()
+                raise QuiltBluetoothError(f"Failed to connect to Dial: {exc}") from exc
+            # Fresh link, nothing in flight: only now is the session trustworthy again.
+            self._drain_action_responses()
+            self._out_of_sync = False
 
     async def disconnect(self) -> None:
         try:

@@ -549,3 +549,32 @@ async def test_resync_keeps_actions_blocked_when_reconnect_fails(
     with pytest.raises(QuiltBluetoothError, match="resynchronize"):
         await dial.set_mode(ClimateMode.HEAT)
     assert len(dial._client.written) == 1
+
+
+async def test_reconnect_waits_for_an_in_flight_action(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pending action must finish before connect() resyncs, so it can't re-flag the new link."""
+    import asyncio
+
+    class _SilentThenOk(_FakeBleakClient):
+        async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+            self.written.append((uuid, bytes(data)))
+            if len(self.written) > 1:
+                resp = ble.BluetoothActionResponse(result=ble.RESULT_OK)
+                self._notify[ACTION_RESPONSE_UUID](None, bytearray(resp.SerializeToString()))
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _SilentThenOk)
+    dial = BluetoothControlClient("AA:BB", action_timeout=0.05)
+    await dial.connect()
+
+    pending = asyncio.ensure_future(dial.set_mode(ClimateMode.COOL))
+    await asyncio.sleep(0.01)  # the action is written and awaiting its reply
+    await dial.connect()  # must wait for the pending action to time out
+
+    assert pending.done()
+    with pytest.raises(QuiltBluetoothError, match="No action response"):
+        await pending
+    # The timed-out action flagged the *old* session; the new one is clean.
+    await dial.set_mode(ClimateMode.HEAT)
+    assert len(dial._client.written) == 2
