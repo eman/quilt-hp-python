@@ -22,6 +22,24 @@
   1.0.33 apart from the partner additions above; the update's other substantive work is the local
   BLE control path now implemented above, and firmware-side changes with no app footprint.
 
+### Fixed
+- **CLI `--output json` could emit invalid JSON.** It was printed through Rich, which soft-wraps
+  long lines (inserting raw newlines inside string values when piped) and strips `[...]` it reads
+  as markup. JSON now goes straight to stdout.
+- **CLI summary output crashed or mangled names containing `[`/`]`.** Room, preset, schedule and
+  device names, error messages and user arguments are now escaped before Rich renders them (a room
+  named e.g. `Den [/]` raised `MarkupError`).
+- **TUI crashed or mangled names containing `[`/`]`.** Dialog titles and questions, the room
+  settings header, boot-error and OTP labels, and every toast notification interpolated room/Dial
+  names or exception text into Textual markup. They now render as plain text.
+- **BLE client hardening** (`BluetoothControlClient`): malformed payloads from a device raise
+  `QuiltBluetoothError` instead of a raw `DecodeError` (and are dropped with a warning inside
+  change notifications); an unknown action result no longer raises `ValueError`; concurrent
+  actions are serialized so responses can't be matched to the wrong request; `set_fan_speed`
+  rejects a percent outside 0–100 and `set_temperatures` rejects NaN/infinity before writing.
+- **Config directory permissions.** `app_config_dir()` now tightens a pre-existing directory to
+  `0700`; `mkdir(mode=...)` only applied when the directory was newly created.
+
 ## [0.6.0] - 2026-10-06
 
 Write APIs, each verified against a live system (cancelling a self-test excepted):

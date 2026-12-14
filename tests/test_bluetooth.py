@@ -320,3 +320,94 @@ def test_library_usable_without_bleak_installed() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok", result.stdout
+
+
+async def test_malformed_read_raises_bluetooth_error(fake_bleak: Any) -> None:
+    async with BluetoothControlClient("AA:BB") as dial:
+        dial._client.reads[CLIMATE_STATE_UUID] = b"\xff\xff\xff"
+        with pytest.raises(QuiltBluetoothError, match="Malformed climate state"):
+            await dial.read_climate_state()
+
+
+async def test_malformed_action_response_raises_bluetooth_error(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Garbage(_FakeBleakClient):
+        async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+            self._notify[ACTION_RESPONSE_UUID](None, bytearray(b"\xff\xff\xff"))
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _Garbage)
+    async with BluetoothControlClient("AA:BB") as dial:
+        with pytest.raises(QuiltBluetoothError, match="Malformed action response"):
+            await dial.set_mode(ClimateMode.COOL)
+
+
+async def test_unknown_action_result_is_reported_not_crashed(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Future(_FakeBleakClient):
+        async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+            resp = ble.BluetoothActionResponse(result=99)  # type: ignore[arg-type]
+            self._notify[ACTION_RESPONSE_UUID](None, bytearray(resp.SerializeToString()))
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _Future)
+    async with BluetoothControlClient("AA:BB") as dial:
+        with pytest.raises(QuiltBluetoothError) as excinfo:
+            await dial.set_mode(ClimateMode.COOL)
+        assert excinfo.value.result is BluetoothActionResult.UNSPECIFIED
+
+
+async def test_malformed_change_notification_is_dropped(fake_bleak: Any) -> None:
+    seen: list[ChangeCounters] = []
+    async with BluetoothControlClient("AA:BB") as dial:
+        await dial.subscribe_changes(seen.append)
+        dial._client._notify[CHANGE_COUNTERS_UUID](None, bytearray(b"\xff\xff\xff"))
+    assert seen == []
+
+
+@pytest.mark.parametrize("percent", [-1, 101])
+async def test_set_fan_speed_rejects_out_of_range_percent(fake_bleak: Any, percent: int) -> None:
+    async with BluetoothControlClient("AA:BB") as dial:
+        with pytest.raises(ValueError, match="between 0 and 100"):
+            await dial.set_fan_speed(FanSpeedMode.PERCENT, percent=percent)
+        assert dial._client.written == []
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+async def test_set_temperatures_rejects_non_finite(fake_bleak: Any, value: float) -> None:
+    async with BluetoothControlClient("AA:BB") as dial:
+        with pytest.raises(ValueError, match="finite"):
+            await dial.set_temperatures(heat_c=value)
+        assert dial._client.written == []
+
+
+async def test_concurrent_actions_are_serialized(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Responses carry no request id, so a second write must wait for the first reply."""
+    import asyncio
+
+    in_flight = 0
+    max_in_flight = 0
+
+    class _Slow(_FakeBleakClient):
+        async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+            nonlocal in_flight, max_in_flight
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            self.written.append((uuid, bytes(data)))
+
+            async def _reply() -> None:
+                nonlocal in_flight
+                await asyncio.sleep(0.01)
+                in_flight -= 1
+                resp = ble.BluetoothActionResponse(result=ble.RESULT_OK)
+                self._notify[ACTION_RESPONSE_UUID](None, bytearray(resp.SerializeToString()))
+
+            asyncio.get_running_loop().create_task(_reply())
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _Slow)
+    async with BluetoothControlClient("AA:BB") as dial:
+        await asyncio.gather(dial.set_mode(ClimateMode.COOL), dial.set_mode(ClimateMode.HEAT))
+    assert max_in_flight == 1
+    assert len(dial._client.written) == 2

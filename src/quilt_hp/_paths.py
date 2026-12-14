@@ -12,6 +12,8 @@ Files
 
 from __future__ import annotations
 
+import contextlib
+import os
 from pathlib import Path
 
 from platformdirs import user_config_dir
@@ -27,4 +29,11 @@ def app_config_dir() -> Path:
     """
     d = Path(user_config_dir(_APP))
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    # ``mkdir(mode=...)`` is ignored for a directory that already exists (e.g.
+    # one created by an older release under a 022 umask), and the settings
+    # file is written with default permissions. Tighten it on every call.
+    if os.name == "posix":
+        with contextlib.suppress(OSError):
+            if d.stat().st_mode & 0o077:
+                d.chmod(0o700)
     return d

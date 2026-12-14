@@ -26,6 +26,8 @@ from quilt_hp.models.qsm import QuiltSmartModule
 from quilt_hp.models.sensor import RemoteSensor
 
 if TYPE_CHECKING:
+    from textual.notifications import SeverityLevel
+
     from quilt_hp.models.space import Space
     from quilt_hp.models.system import SystemSnapshot
     from quilt_hp.services.streaming import NotifierStream
@@ -89,6 +91,25 @@ class QuiltApp(App[None]):
             self.theme = "textual-dark" if self._settings.dark else "textual-light"
 
     # ── Shared state (single source of truth for all screens) ────
+
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: SeverityLevel = "information",
+        timeout: float | None = None,
+        markup: bool = True,
+    ) -> None:
+        """Show a toast as plain text.
+
+        Every notification here interpolates room/device names or exception
+        text; parsed as markup, a ``[`` in one is eaten or raises
+        ``MarkupError``. Screens route through this method, so it is forced
+        off app-wide.
+        """
+        del markup
+        super().notify(message, title=title, severity=severity, timeout=timeout, markup=False)
 
     @property
     def snapshot(self) -> SystemSnapshot | None:
