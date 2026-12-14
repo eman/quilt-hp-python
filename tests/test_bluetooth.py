@@ -488,3 +488,64 @@ async def test_cancelled_action_invalidates_the_session(
         with pytest.raises(QuiltBluetoothError, match="resynchronize"):
             await dial.set_mode(ClimateMode.HEAT)
         assert len(dial._client.written) == 1
+
+
+async def _desync(dial: BluetoothControlClient) -> None:
+    """Put *dial* in the out-of-sync state via a timed-out action."""
+    dial._action_timeout = 0.01
+    with pytest.raises(QuiltBluetoothError, match="No action response"):
+        await dial.set_mode(ClimateMode.COOL)
+
+
+class _SilentClient(_FakeBleakClient):
+    async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+        self.written.append((uuid, bytes(data)))
+
+
+async def test_resync_keeps_actions_blocked_when_old_link_will_not_drop(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Sticky(_SilentClient):
+        async def disconnect(self) -> None:
+            raise OSError("adapter busy")  # swallowed by BluetoothControlClient.disconnect
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _Sticky)
+    dial = BluetoothControlClient("AA:BB")
+    await dial.connect()
+    await _desync(dial)
+
+    with pytest.raises(QuiltBluetoothError, match="still connected"):
+        await dial.connect()
+    with pytest.raises(QuiltBluetoothError, match="resynchronize"):
+        await dial.set_mode(ClimateMode.HEAT)
+    assert len(dial._client.written) == 1
+
+
+async def test_resync_keeps_actions_blocked_when_reconnect_fails(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fake_bleak, "BleakClient", _SilentClient)
+    dial = BluetoothControlClient("AA:BB")
+    await dial.connect()
+    await _desync(dial)
+
+    async def _fail() -> None:
+        raise OSError("out of range")
+
+    dial._client.connect = _fail
+    with pytest.raises(OSError, match="out of range"):
+        await dial.connect()
+    with pytest.raises(QuiltBluetoothError, match="resynchronize"):
+        await dial.set_mode(ClimateMode.HEAT)
+
+    # A connection that fails during setup (after the link is up) also keeps the guard.
+    async def _ok() -> None:
+        dial._client.is_connected = True
+
+    dial._client.connect = _ok
+    del dial._client.reads["f323923b-ee46-4296-b0c3-000000000006"]
+    with pytest.raises(QuiltBluetoothError, match="Failed to connect"):
+        await dial.connect()
+    with pytest.raises(QuiltBluetoothError, match="resynchronize"):
+        await dial.set_mode(ClimateMode.HEAT)
+    assert len(dial._client.written) == 1
