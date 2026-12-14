@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING, ClassVar
 from rich.text import Text
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.markup import escape
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static
 
@@ -199,8 +198,14 @@ class RoomSettingsScreen(ModalScreen[dict[str, float] | None]):
 
     def compose(self) -> ComposeResult:
         with Vertical():
+            # Built as Text, not markup: Textual's escape() misses names like "[ red]" or
+            # "[$primary]" and doubles backslashes.
             yield Static(
-                f"{escape(self._room)} settings  [dim](enter or Save applies, esc cancels)[/dim]"
+                Text.assemble(
+                    self._room,
+                    " settings  ",
+                    ("(enter or Save applies, esc cancels)", "dim"),
+                )
             )
             with VerticalScroll():
                 for title, fields in self._sections:

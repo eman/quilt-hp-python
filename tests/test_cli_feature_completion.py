@@ -329,7 +329,7 @@ def test_output_mode_validation_is_explicit() -> None:
 
 # A room name that is both Rich markup (``[bold]``, ``[/]``) and long enough
 # that Rich's soft-wrap at the default 80-column width would split it.
-_HOSTILE_NAME = "Den [bold]x[/bold] [/] " + "word " * 30
+_HOSTILE_NAME = "Den [bold]x[/bold] [/] [ red] [$primary] a\\[b] " + "word " * 30
 
 
 class _HostileSnapshot(_FakeSnapshot):
@@ -364,4 +364,4 @@ def test_summary_output_prints_markup_like_names_literally() -> None:
 
     assert result.exit_code == 0, result.output
     flat = " ".join(result.stdout.split())
-    assert "Den [bold]x[/bold] [/]" in flat
+    assert "Den [bold]x[/bold] [/] [ red] [$primary] a\\[b]" in flat

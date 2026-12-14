@@ -15,7 +15,7 @@ from quilt_hp.cli.tui.dialogs import ConfirmScreen, RoomSettingsScreen, TextDial
 if TYPE_CHECKING:
     from textual.screen import Screen
 
-HOSTILE = "Den [/] [bold]x"
+HOSTILE = "Den [/] [bold]x [ red] [$primary] a\\[b] x\\"
 
 
 class _Host(App[None]):
