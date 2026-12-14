@@ -32,7 +32,7 @@ dependencies = [
 cli = [
     "typer>=0.12",
     "rich>=13.0",
-    "textual>=0.80",
+    "textual>=4.0",
 ]
 ble = [
     "bleak>=0.22",

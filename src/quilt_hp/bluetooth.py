@@ -146,6 +146,10 @@ class BluetoothControlClient:
         # One action in flight at a time: responses carry no request id, so
         # concurrent writes would race on the shared response queue.
         self._action_lock = asyncio.Lock()
+        # Set when an action was written but its reply never arrived (timeout or
+        # cancellation). The late reply could still land and be mistaken for the
+        # next action's, so further actions are refused until connect() resyncs.
+        self._out_of_sync = False
 
     @property
     def serial(self) -> str | None:
@@ -169,7 +173,15 @@ class BluetoothControlClient:
         await self.disconnect()
 
     async def connect(self) -> None:
-        """Connect, prove physical access, verify the control service, and subscribe."""
+        """Connect, prove physical access, verify the control service, and subscribe.
+
+        Also resynchronizes a client whose previous action got no reply: an existing link is
+        dropped first, so a late reply from that session can never be read as a new one.
+        """
+        if self.is_connected:
+            await self.disconnect()
+        self._drain_action_responses()
+        self._out_of_sync = False
         await self._client.connect()
         try:
             challenge = await self._client.read_gatt_char(PHYSICAL_ACCESS_CHALLENGE_UUID)
@@ -196,6 +208,10 @@ class BluetoothControlClient:
             return True  # some bleak versions/mocks don't expose a service list; trust connect
         uuids = {str(s.uuid).lower() for s in services}
         return CONTROL_SERVICE_UUID in uuids
+
+    def _drain_action_responses(self) -> None:
+        while not self._action_responses.empty():
+            self._action_responses.get_nowait()
 
     def _on_action_response(self, _char: Any, data: bytearray) -> None:
         self._action_responses.put_nowait(bytes(data))
@@ -282,13 +298,24 @@ class BluetoothControlClient:
     async def _submit(self, request: ble.BluetoothActionRequest) -> None:
         """Write one action and wait for the device's response notification."""
         async with self._action_lock:
-            while not self._action_responses.empty():  # drop any stale response
-                self._action_responses.get_nowait()
-            await self._client.write_gatt_char(ACTION_REQUEST_UUID, request.SerializeToString())
+            if self._out_of_sync:
+                raise QuiltBluetoothError(
+                    "An earlier action got no response from the Dial; "
+                    "call connect() to resynchronize before sending another"
+                )
+            self._drain_action_responses()
             try:
+                await self._client.write_gatt_char(
+                    ACTION_REQUEST_UUID, request.SerializeToString()
+                )
                 raw = await asyncio.wait_for(self._action_responses.get(), self._action_timeout)
-            except TimeoutError as exc:
-                raise QuiltBluetoothError("No action response from the Dial") from exc
+            except BaseException as exc:
+                # The write may have reached the Dial, so its reply may still come.
+                # Invalidate the session before the lock is released.
+                self._out_of_sync = True
+                if isinstance(exc, TimeoutError):
+                    raise QuiltBluetoothError("No action response from the Dial") from exc
+                raise
         response = _parse(ble.BluetoothActionResponse(), raw, "action response")
         result = enum_or(BluetoothActionResult, response.result, BluetoothActionResult.UNSPECIFIED)
         if result != BluetoothActionResult.OK:
