@@ -684,9 +684,10 @@ class SystemSnapshot:
                     updates["battery_level_percent"] = r.battery_level_percent
                 if rs.signal_level_dbm is None and r.signal_level_dbm is not None:
                     updates["signal_level_dbm"] = r.signal_level_dbm
-                if rs.measurement_changed_at is None and r.measurement_changed_at is not None:
+                if rs.ambient_temperature_c is None:
+                    # Only when state was absent: these describe the reading beside them,
+                    # so a new reading without them must not take the old one's.
                     updates["measurement_changed_at"] = r.measurement_changed_at
-                if rs.sequence_number is None and r.sequence_number is not None:
                     updates["sequence_number"] = r.sequence_number
                 if updates:
                     rs = replace(rs, **updates)
@@ -721,9 +722,10 @@ class SystemSnapshot:
                     updates["battery_level_percent"] = r.battery_level_percent
                 if crs.signal_level_dbm is None and r.signal_level_dbm is not None:
                     updates["signal_level_dbm"] = r.signal_level_dbm
-                if crs.measurement_changed_at is None and r.measurement_changed_at is not None:
+                if crs.ambient_temperature_c is None:
+                    # Only when state was absent: these describe the reading beside them,
+                    # so a new reading without them must not take the old one's.
                     updates["measurement_changed_at"] = r.measurement_changed_at
-                if crs.sequence_number is None and r.sequence_number is not None:
                     updates["sequence_number"] = r.sequence_number
                 if updates:
                     crs = replace(crs, **updates)

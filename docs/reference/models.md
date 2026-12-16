@@ -226,7 +226,7 @@ evaluated the space (the home's root space, or a room whose radar isn't reportin
 @dataclass
 class SpaceOccupancy:
     occupancy_state: OccupancyState
-    updated_at: datetime | None                  # advances on every evaluation
+    updated_at: datetime | None                  # can equal the time below
     occupancy_state_changed_at: datetime | None  # the last away/return transition (app 1.0.35)
 ```
 

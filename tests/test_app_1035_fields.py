@@ -93,6 +93,21 @@ def test_apply_preserves_measurement_fields_when_state_absent(kind: str) -> None
     assert merged.sequence_number == 3
 
 
+@pytest.mark.parametrize("kind", ["remote_sensor", "controller_remote_sensor"])
+def test_new_reading_does_not_take_the_old_readings_measurement_fields(kind: str) -> None:
+    model: Any = RemoteSensor if kind == "remote_sensor" else ControllerRemoteSensor
+    proto_cls: Any = hds.RemoteSensor if kind == "remote_sensor" else hds.ControllerRemoteSensor
+    apply = getattr(_snapshot(), f"apply_{kind}")
+    header = hds.EntityMetadata(object_id="s-1")
+
+    apply(model.from_proto(proto_cls(header=header, state=_sensor_state(seq=3))))
+    new = hds.RemoteSensorState(ambient_temperature_c=25.0)
+    merged = apply(model.from_proto(_roundtrip(proto_cls(header=header, state=new))))
+    assert merged.ambient_temperature_c == 25.0
+    assert merged.measurement_changed_at is None
+    assert merged.sequence_number is None
+
+
 # ─── SpaceOccupancy.occupancy_state_changed_ts ───────────────────────────────
 
 

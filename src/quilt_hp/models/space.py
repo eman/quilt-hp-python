@@ -161,7 +161,8 @@ class SpaceOccupancy:
     occupancy_state_changed_at: datetime | None = None
     """When ``occupancy_state`` last changed (proto field 3, new in app 1.0.35); None if not reported.
 
-    ``updated_at`` advances on every evaluation; this marks the actual away/return transition.
+    The away/return transition itself. ``updated_at`` can equal it, and did in every room
+    checked live, so don't rely on ``updated_at`` advancing between transitions.
     """
 
 
