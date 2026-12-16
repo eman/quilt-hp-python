@@ -454,6 +454,7 @@ class SystemSnapshot:
                     and idu.controls.louver_mode == LouverMode.UNSPECIFIED
                     and not idu.controls.unknown_louver_mode
                     and not idu.controls.unknown_led_animation
+                    and not idu.controls.unknown_led_state
                     and idu.controls.led_color_code == 0
                     and idu.controls.led_state == LightState.UNSPECIFIED
                     and idu.controls.led_brightness == 0.0

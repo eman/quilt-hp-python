@@ -190,13 +190,15 @@ def test_stream_change_to_an_unknown_value_replaces_the_known_one(
         assert getattr(merged, f"unknown_{attr}") == UNKNOWN
 
 
-def test_stream_change_to_only_an_unknown_led_animation_is_kept() -> None:
+@pytest.mark.parametrize("field", ["louver_mode", "led_animation", "led_state"])
+def test_stream_change_to_only_one_unknown_control_is_kept(field: str) -> None:
     snapshot = _empty_snapshot()
     for value in (1, UNKNOWN):
         proto = hds.IndoorUnit(header=_header())
-        proto.controls.led_animation = value  # type: ignore[assignment]
+        setattr(proto.controls, field, value)
         merged = snapshot.apply_indoor_unit(IndoorUnit.from_proto(proto))
-    assert merged.controls.unknown_led_animation == UNKNOWN
+    assert getattr(merged.controls, field) == 0
+    assert getattr(merged.controls, f"unknown_{field}") == UNKNOWN
 
 
 # ─── Request deadline ────────────────────────────────────────────────────────

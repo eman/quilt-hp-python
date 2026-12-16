@@ -54,6 +54,7 @@ class IndoorUnitControls:
     fan_speed_percent_raw: float = 0.0
     unknown_louver_mode: int = 0  # wire value of louver_mode if not known here, else 0
     unknown_led_animation: int = 0  # wire value of led_animation if not known here, else 0
+    unknown_led_state: int = 0  # wire value of led_state if not known here, else 0
 
     @property
     def light_on(self) -> bool:
@@ -613,6 +614,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             fan_speed_percent_raw=c.fan_speed_percent,
             unknown_louver_mode=unknown_value(LouverMode, c.louver_mode),
             unknown_led_animation=unknown_value(LedAnimation, c.led_animation),
+            unknown_led_state=unknown_value(LightState, c.led_state),
             louver_mode=(
                 enum_or(LouverMode, c.louver_mode, LouverMode.UNSPECIFIED)
                 if c.louver_mode is not None
