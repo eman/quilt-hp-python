@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-16
+
+Adds the fields introduced by Quilt app 1.0.35. No upgrade steps.
+
 ### Added
 - **App 1.0.35 fields:** `RemoteSensor` / `ControllerRemoteSensor` `.measurement_changed_at` and
   `.sequence_number`; `SpaceOccupancy.occupancy_state_changed_at`;
