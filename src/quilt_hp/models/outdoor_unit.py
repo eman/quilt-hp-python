@@ -28,6 +28,7 @@ class OutdoorUnitPerformanceData:
     exhaust_temperature_c: float
     high_pressure_kpa: float
     low_pressure_kpa: float
+    updated_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -50,6 +51,8 @@ class OutdoorUnit:
     created_at: datetime | None = None
     """When this outdoor unit was added to the system."""
     unknown_hvac_state: int = 0  # wire value of hvac_state if not known here, else 0
+    state_updated_at: datetime | None = None
+    """When ``hvac_state`` was reported."""
 
     @classmethod
     def from_proto(cls, proto: object, hw_map: dict[str, object] | None = None) -> OutdoorUnit:
@@ -70,6 +73,7 @@ class OutdoorUnit:
                 exhaust_temperature_c=p.exhaust_temperature_c,
                 high_pressure_kpa=p.high_pressure_kpa,
                 low_pressure_kpa=p.low_pressure_kpa,
+                updated_at=timestamp_or_none(getattr(p, "updated_ts", None)),
             )
 
         st = cast("Any", present_submsg(proto, "state"))
@@ -81,6 +85,7 @@ class OutdoorUnit:
             space_id=rel.space_id if rel is not None else "",
             hvac_state=enum_or(HVACState, raw_state, HVACState.UNSPECIFIED),
             unknown_hvac_state=unknown_value(HVACState, raw_state),
+            state_updated_at=timestamp_or_none(getattr(st, "updated_ts", None)),
             model_sku=(cast("Any", hw).attributes.model_sku or None) if hw else None,
             serial_number=(cast("Any", hw).attributes.serial_number or None) if hw else None,
             firmware_version=(cast("Any", hw).attributes.firmware_version or None) if hw else None,

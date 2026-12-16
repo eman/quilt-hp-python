@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from quilt_hp.models._helpers import _id_variants
@@ -66,19 +66,6 @@ _LOCAL_COMMS_FIELDS = (
     "local_comms_last_session_change",
 )
 
-# Indoor unit telemetry, each with its own ``updated_at``: they are reported independently
-# (presence, for example, can be hours older or newer than ``state``).
-_IDU_REPORT_FIELDS = (
-    "state",
-    "hvac_inputs",
-    "conditions",
-    "performance_data",
-    "performance_metrics",
-    "presence",
-    "occupancy",
-    "climate",
-    "test_state",
-)
 # Dial telemetry, all from ControllerState and dated by ``state_updated_at``.
 _CONTROLLER_REPORT_FIELDS = (
     "state_updated_at",
@@ -90,28 +77,131 @@ _CONTROLLER_REPORT_FIELDS = (
 )
 
 
+_SENSOR_REPORT_FIELDS = (
+    "updated_at",
+    "ambient_temperature_c",
+    "humidity_percent",
+    "battery_level_percent",
+    "signal_level_dbm",
+    "measurement_changed_at",
+    "sequence_number",
+)
+
+# For each entity list, the parts that are dated separately: (path to the date, fields it dates).
+# A fetch or a late stream update can return an older version of any one of them.
+_DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
+    "spaces": (
+        ("state.updated_at", ("state",)),
+        ("occupancy.updated_at", ("occupancy",)),
+        (
+            "config_updated_at",
+            (
+                "config_updated_at",
+                "controls_updated_at",
+                "controls",
+                "active_comfort_setting_type",
+                "settings",
+                "name",
+            ),
+        ),
+    ),
+    "indoor_units": (
+        # Reported independently: presence, for example, can be hours older or newer than state.
+        *(
+            (f"{name}.updated_at", (name,))
+            for name in (
+                "state",
+                "hvac_inputs",
+                "conditions",
+                "performance_data",
+                "performance_metrics",
+                "presence",
+                "occupancy",
+                "climate",
+                "test_state",
+            )
+        ),
+        (
+            "config_updated_at",
+            ("config_updated_at", "controls_updated_at", "controls", "settings"),
+        ),
+    ),
+    "outdoor_units": (
+        ("state_updated_at", ("state_updated_at", "hvac_state", "unknown_hvac_state")),
+        ("performance_data.updated_at", ("performance_data",)),
+    ),
+    "controllers": (
+        ("state_updated_at", _CONTROLLER_REPORT_FIELDS),
+        (
+            "config_updated_at",
+            (
+                "config_updated_at",
+                "controls_updated_at",
+                "name",
+                "description",
+                "remote_sensor_mode",
+                "unknown_remote_sensor_mode",
+            ),
+        ),
+    ),
+    "quilt_smart_modules": (
+        ("sensors.updated_at", ("sensors",)),
+        ("config_updated_at", ("config_updated_at", "controls_updated_at", "led_color_code")),
+    ),
+    "remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
+    "controller_remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
+}
+
+
+# How far ahead of the local clock a change may be dated and still be believed.
+_CLOCK_TOLERANCE = timedelta(seconds=10)
+
+
+def _date(entity: object, path: str) -> datetime | None:
+    value: Any = entity
+    for name in path.split("."):
+        value = getattr(value, name, None)
+    return cast("datetime | None", value)
+
+
 def _is_newer(previous: datetime | None, current: datetime | None) -> bool:
-    """True if ``previous`` is the later report; False if either has no timestamp."""
+    """True if ``previous`` is the later date; False if either is missing."""
     return previous is not None and current is not None and previous > current
 
 
-def _newer_idu_reports(previous: IndoorUnit, current: IndoorUnit) -> dict[str, Any]:
-    """The reports in ``previous`` that are later than their counterparts in ``current``."""
-    return {
-        name: getattr(previous, name)
-        for name in _IDU_REPORT_FIELDS
-        if _is_newer(
-            getattr(getattr(previous, name), "updated_at", None),
-            getattr(getattr(current, name), "updated_at", None),
-        )
-    }
+def _config_is_newer(previous: object, current: object) -> bool:
+    """True if ``previous`` has the later controls and settings.
+
+    The server's date decides when it differs. Automatic changes may not advance it, so for
+    equal dates the controls' own date decides, unless it lies in the future: the clock of
+    whoever set it is then wrong, and it would outrank every later change.
+    """
+    before, now = _date(previous, "config_updated_at"), _date(current, "config_updated_at")
+    if before != now:
+        return _is_newer(before, now)
+    changed = _date(previous, "controls_updated_at")
+    return (
+        before is not None
+        and _is_newer(changed, _date(current, "controls_updated_at"))
+        and changed is not None
+        and changed <= datetime.now(UTC) + _CLOCK_TOLERANCE
+    )
 
 
-def _newer_controller_reports(previous: Controller, current: Controller) -> dict[str, Any]:
-    """``previous``'s Dial telemetry if it is later than that in ``current``, else nothing."""
-    if not _is_newer(previous.state_updated_at, current.state_updated_at):
-        return {}
-    return {name: getattr(previous, name) for name in _CONTROLLER_REPORT_FIELDS}
+def _newer_parts(kind: str, previous: object, current: object) -> dict[str, Any]:
+    """The parts of ``previous`` with a later date than in ``current``.
+
+    A part without a date on either side is never kept: an absent state means offline.
+    """
+    kept: dict[str, Any] = {}
+    for path, names in _DATED_PARTS[kind]:
+        if path == "config_updated_at":
+            newer = _config_is_newer(previous, current)
+        else:
+            newer = _is_newer(_date(previous, path), _date(current, path))
+        if newer:
+            kept.update({name: getattr(previous, name) for name in names})
+    return kept
 
 
 @dataclass(slots=True)
@@ -159,6 +249,8 @@ _CARRIED_FIELDS = (
     "created_at",
     "port_count",
     "hosted_wifi",
+    "config_updated_at",
+    "controls_updated_at",
 )
 
 
@@ -302,36 +394,30 @@ class SystemSnapshot:
         return len(kept) != len(items)
 
     def keep_newer_reports(self, previous: SystemSnapshot) -> None:
-        """Keep device reports from ``previous`` that are newer than this snapshot's.
+        """Keep the parts of ``previous`` that are newer than this snapshot's.
 
         Call this on a freshly fetched snapshot before it replaces one that stream updates
-        were merged into. A fetch can overlap a stream update and return the older report,
-        and the next one may be 5 minutes away::
+        were merged into. A fetch can overlap a stream update and return the older version::
 
             fresh = await client.get_snapshot()
             fresh.keep_newer_reports(current)
             current = fresh
 
         Pass the snapshot that is current *after* the fetch, so updates that arrived during
-        it count. Only indoor unit and Dial telemetry is carried over. An indoor unit's reports
-        (state, presence, occupancy, …) are compared one by one, each by its own timestamp.
-        Controls, settings and the set of devices always come from this snapshot, as does a
-        device it reports with no state (offline).
+        it count. Each device report (state, presence, occupancy, …) is compared by its own
+        timestamp. Controls and settings are compared by ``config_updated_at``, which the
+        server sets, then by ``controls_updated_at``. The set of devices always comes from
+        this snapshot, as does a device it reports with no state (offline). Wi-Fi and mesh
+        details are not compared.
         """
         if previous is self:
             return
-        old_idus = {u.id: u for u in previous.indoor_units}
-        for i, idu in enumerate(self.indoor_units):
-            old = old_idus.get(idu.id)
-            if old is None or idu.state.updated_at is None:
-                continue
-            if newer := _newer_idu_reports(old, idu):
-                self.indoor_units[i] = replace(idu, **newer)
-        old_dials = {c.id: c for c in previous.controllers}
-        for i, ctrl in enumerate(self.controllers):
-            old_dial = old_dials.get(ctrl.id)
-            if old_dial is not None and (newer := _newer_controller_reports(old_dial, ctrl)):
-                self.controllers[i] = replace(ctrl, **newer)
+        for kind in _DATED_PARTS:
+            old = {entity.id: entity for entity in getattr(previous, kind)}
+            entities = getattr(self, kind)
+            for i, entity in enumerate(entities):
+                if entity.id in old and (newer := _newer_parts(kind, old[entity.id], entity)):
+                    entities[i] = replace(entity, **newer)
 
     def apply_space(self, space: Space) -> Space:
         """Enrich and patch a stream-updated Space into the snapshot.
@@ -351,7 +437,7 @@ class SystemSnapshot:
         self.enrich_space(space)
         for i, s in enumerate(self.spaces):
             if s.id == space.id:
-                updates: dict[str, Any] = {}
+                updates = _newer_parts("spaces", s, space)
                 # state absent: ambient_temperature_c is None
                 # (set only when the state sub-message is present on the wire)
                 if (
@@ -385,6 +471,10 @@ class SystemSnapshot:
                     updates["occupancy"] = s.occupancy
                 if space.created_at is None and s.created_at is not None:
                     updates["created_at"] = s.created_at
+                if space.config_updated_at is None:
+                    updates["config_updated_at"] = s.config_updated_at
+                if space.controls_updated_at is None:
+                    updates["controls_updated_at"] = s.controls_updated_at
                 if updates:
                     space = replace(space, **updates)
                 self.spaces[i] = space
@@ -416,7 +506,7 @@ class SystemSnapshot:
             return idu
         for i, u in enumerate(self.indoor_units):
             if u.id == idu.id:
-                updates = _newer_idu_reports(u, idu)
+                updates = _newer_parts("indoor_units", u, idu)
                 # relationships absent: identity/link fields are empty/None
                 if not idu.space_id and u.space_id:
                     updates["space_id"] = u.space_id
@@ -505,11 +595,12 @@ class SystemSnapshot:
             return odu
         for i, u in enumerate(self.outdoor_units):
             if u.id == odu.id:
-                updates: dict[str, Any] = {}
+                updates = _newer_parts("outdoor_units", u, odu)
                 # Preserve hvac_state when stream diff has a default-zero state
                 if odu.hvac_state == HVACState.UNSPECIFIED and not odu.unknown_hvac_state:
                     updates["hvac_state"] = u.hvac_state
                     updates["unknown_hvac_state"] = u.unknown_hvac_state
+                    updates["state_updated_at"] = u.state_updated_at
                 # Preserve identity/link fields absent from a sparse diff
                 if not odu.space_id and u.space_id:
                     updates["space_id"] = u.space_id
@@ -553,7 +644,7 @@ class SystemSnapshot:
             return ctrl
         for i, c in enumerate(self.controllers):
             if c.id == ctrl.id:
-                updates = _newer_controller_reports(c, ctrl)
+                updates = _newer_parts("controllers", c, ctrl)
                 if not ctrl.name and c.name:
                     updates["name"] = c.name
                 if ctrl.description is None and c.description is not None:
@@ -630,7 +721,7 @@ class SystemSnapshot:
             return qsm
         for i, q in enumerate(self.quilt_smart_modules):
             if q.id == qsm.id:
-                updates: dict[str, Any] = {}
+                updates = _newer_parts("quilt_smart_modules", q, qsm)
                 if not qsm.system_id and q.system_id:
                     updates["system_id"] = q.system_id
                 # controls absent: led_color_code defaults to 0
@@ -654,6 +745,10 @@ class SystemSnapshot:
                         updates[name] = getattr(q, name)
                 if qsm.created_at is None and q.created_at is not None:
                     updates["created_at"] = q.created_at
+                if qsm.config_updated_at is None:
+                    updates["config_updated_at"] = q.config_updated_at
+                if qsm.controls_updated_at is None:
+                    updates["controls_updated_at"] = q.controls_updated_at
                 if updates:
                     qsm = replace(qsm, **updates)
                 self.quilt_smart_modules[i] = qsm
@@ -673,7 +768,7 @@ class SystemSnapshot:
             return rs
         for i, r in enumerate(self.remote_sensors):
             if r.id == rs.id:
-                updates: dict[str, Any] = {}
+                updates = _newer_parts("remote_sensors", r, rs)
                 # relationships/attributes absent: link and mac are empty/None
                 if not rs.indoor_unit_id and r.indoor_unit_id:
                     updates["indoor_unit_id"] = r.indoor_unit_id
@@ -700,6 +795,7 @@ class SystemSnapshot:
                     # so a new reading without them must not take the old one's.
                     updates["measurement_changed_at"] = r.measurement_changed_at
                     updates["sequence_number"] = r.sequence_number
+                    updates["updated_at"] = r.updated_at
                 if updates:
                     rs = replace(rs, **updates)
                 self.remote_sensors[i] = rs
@@ -715,7 +811,7 @@ class SystemSnapshot:
             return crs
         for i, r in enumerate(self.controller_remote_sensors):
             if r.id == crs.id:
-                updates: dict[str, Any] = {}
+                updates = _newer_parts("controller_remote_sensors", r, crs)
                 if not crs.controller_id and r.controller_id:
                     updates["controller_id"] = r.controller_id
                 if crs.mac is None and r.mac is not None:
@@ -739,6 +835,7 @@ class SystemSnapshot:
                     # so a new reading without them must not take the old one's.
                     updates["measurement_changed_at"] = r.measurement_changed_at
                     updates["sequence_number"] = r.sequence_number
+                    updates["updated_at"] = r.updated_at
                 if updates:
                     crs = replace(crs, **updates)
                 self.controller_remote_sensors[i] = crs

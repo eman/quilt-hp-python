@@ -15,6 +15,8 @@ from datetime import datetime
 from typing import Any, cast
 
 from quilt_hp.models._helpers import (
+    config_updated_at,
+    controls_updated_at,
     enum_or,
     local_comms_last_session_change,
     parse_wifi_state,
@@ -112,6 +114,7 @@ class QsmSensors:
     accel_x_raw: int
     accel_y_raw: int
     accel_z_raw: int
+    updated_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -153,6 +156,11 @@ class QuiltSmartModule:
     """
     created_at: datetime | None = None
     """When this module was added to the system."""
+    config_updated_at: datetime | None = None
+    """``header.updated_ts``: set by the server when a controls or settings change is written.
+    Automatic changes, such as auto-away, may not advance it."""
+    controls_updated_at: datetime | None = None
+    """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
 
     @classmethod
     def from_proto(cls, proto: object) -> QuiltSmartModule:
@@ -177,6 +185,7 @@ class QuiltSmartModule:
                 accel_x_raw=s.accel_x_raw,
                 accel_y_raw=s.accel_y_raw,
                 accel_z_raw=s.accel_z_raw,
+                updated_at=timestamp_or_none(getattr(s, "updated_ts", None)),
             )
 
         def _wifi(w: object | None) -> WifiInfo | None:
@@ -190,6 +199,8 @@ class QuiltSmartModule:
         return cls(
             id=p.header.object_id,
             created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
+            config_updated_at=config_updated_at(p),
+            controls_updated_at=controls_updated_at(p),
             system_id=p.header.system_id,
             led_color_code=c.led_color_code if c is not None else 0,
             sensors=sensors,

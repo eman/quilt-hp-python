@@ -11,6 +11,8 @@ from quilt_hp.const import (
     LOUVER_FIXED_POSITION_SENTINEL,
 )
 from quilt_hp.models._helpers import (
+    config_updated_at,
+    controls_updated_at,
     enum_or,
     lookup_hardware,
     present_submsg,
@@ -362,6 +364,11 @@ class IndoorUnit:
     """``IndoorUnitHardware.production_ts``."""
     created_at: datetime | None = None
     """When this indoor unit was added to the system."""
+    config_updated_at: datetime | None = None
+    """``header.updated_ts``: set by the server when a controls or settings change is written.
+    Automatic changes, such as auto-away, may not advance it."""
+    controls_updated_at: datetime | None = None
+    """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
 
     @property
     def dew_point_c(self) -> float | None:
@@ -746,5 +753,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
         climate=climate,
         test_state=test_state,
         created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
+        config_updated_at=config_updated_at(p),
+        controls_updated_at=controls_updated_at(p),
         **hardware,
     )

@@ -75,6 +75,24 @@ def timestamp_or_none(ts: object) -> datetime | None:
     return datetime.fromtimestamp(seconds, tz=UTC)
 
 
+def _precise_timestamp(ts: object) -> datetime | None:
+    """``timestamp_or_none`` with microseconds: two changes can land in the same second."""
+    at = timestamp_or_none(ts)
+    return at and at.replace(microsecond=getattr(ts, "nanos", 0) // 1000)
+
+
+def config_updated_at(proto: object) -> datetime | None:
+    """``header.updated_ts``, or None for an update that carries no controls or settings."""
+    if not (proto_has_field(proto, "controls") or proto_has_field(proto, "settings")):
+        return None
+    return _precise_timestamp(getattr(getattr(proto, "header", None), "updated_ts", None))
+
+
+def controls_updated_at(proto: object) -> datetime | None:
+    """``controls.updated_ts``, or None when the controls are absent."""
+    return _precise_timestamp(getattr(present_submsg(proto, "controls"), "updated_ts", None))
+
+
 def reported_recently(updated_at: datetime | None) -> bool:
     """True if a device's last state report is within ``DEVICE_ONLINE_WINDOW``.
 
