@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-16
+
+A stream update that arrives late no longer replaces a newer device reading. No upgrade steps.
+
 ### Fixed
 - **A late stream update could undo a newer report.** `apply_indoor_unit()` and `apply_controller()`
   took an update's telemetry even when the snapshot already held a later report, for example from a
