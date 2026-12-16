@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 import time_machine
 
 from quilt_hp._proto import quilt_hds_pb2 as hds
+from quilt_hp.client import QuiltClient
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.system import SystemSnapshot
@@ -117,3 +119,43 @@ def test_refetch_decides_which_devices_exist_and_are_offline() -> None:
     empty.keep_newer_reports(current)
     assert empty.indoor_units == []
     assert empty.controllers == []
+
+
+@pytest.mark.parametrize("ttl_s", [0, 300])
+async def test_client_refetch_keeps_updates_merged_during_the_fetch(ttl_s: float) -> None:
+    """The flow of the Home Assistant integration: invalidate, then refetch."""
+    newer = T0 + timedelta(seconds=300)
+    client = QuiltClient("user@example.com", snapshot_ttl_s=ttl_s)
+    client._system_id = "sys-1"
+    client._hds = service = AsyncMock()
+    service.get_system.return_value = _snapshot([_idu(T0)], [_dial(T0)])
+    current = await client.get_snapshot()
+
+    # Other callers fetch and discard snapshots, as set_schedule_execution() does.
+    service.get_system.return_value = _snapshot([_idu(T0)], [_dial(T0)])
+    client.invalidate_snapshot()
+    await client.list_spaces()
+
+    async def overlapped_fetch(_: str) -> SystemSnapshot:
+        current.apply_indoor_unit(_idu(newer, 23.0))
+        current.apply_controller(_dial(newer, 24.0))
+        return _snapshot([_idu(T0, name="Renamed")], [_dial(T0)])
+
+    service.get_system.side_effect = overlapped_fetch
+    client.invalidate_snapshot()
+    fresh = await client.get_snapshot()
+
+    assert fresh is not current
+    assert fresh.indoor_units[0].state.ambient_temperature_c == 23.0
+    assert fresh.indoor_units[0].settings.name == "Renamed"
+    assert fresh.controllers[0].state_updated_at == newer
+
+
+async def test_client_does_not_mix_reports_between_systems() -> None:
+    client = QuiltClient("user@example.com")
+    client._hds = service = AsyncMock()
+    service.get_system.return_value = _snapshot([_idu(T0 + timedelta(seconds=300), 23.0)], [])
+    await client.get_snapshot("sys-1")
+    service.get_system.return_value = _snapshot([_idu(T0, 20.0)], [])
+    other = await client.get_snapshot("sys-2")
+    assert other.indoor_units[0].state.ambient_temperature_c == 20.0

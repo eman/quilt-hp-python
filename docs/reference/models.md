@@ -189,9 +189,10 @@ snapshot.apply_controller_remote_sensor(sensor)
 snapshot.apply_software_update_info(info)
 ```
 
-When you refetch a snapshot while streaming, call `fresh.keep_newer_reports(current)` before
-replacing the current one. A fetch can overlap a stream update and return the older device report;
-this keeps the newer indoor unit and Dial telemetry. Everything else comes from the fresh snapshot.
+A refetch can overlap a stream update and return the older device report. `get_snapshot()` keeps
+newer indoor unit and Dial telemetry merged into any snapshot from the same client that you still hold;
+everything else comes from the fresh snapshot. If updates arrive between `get_snapshot()` returning and you
+replacing your current snapshot, call `fresh.keep_newer_reports(current)` just before the swap.
 
 ---
 

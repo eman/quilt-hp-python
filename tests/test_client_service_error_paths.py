@@ -26,6 +26,11 @@ class _FakeRpcError(grpc.aio.AioRpcError):
         return self._details
 
 
+class _FakeSnapshot(SimpleNamespace):
+    def keep_newer_reports(self, previous: object) -> None:
+        pass
+
+
 @pytest.mark.asyncio
 async def test_client_error_and_service_wrapper_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     def _fake_create_channel(*_args: object, **_kwargs: object) -> object:
@@ -59,7 +64,7 @@ async def test_client_error_and_service_wrapper_paths(monkeypatch: pytest.Monkey
     with pytest.raises(QuiltError, match="No home matching"):
         await client.get_system_id(home="Cabin")
 
-    client._hds = MagicMock(get_system=AsyncMock(return_value=SimpleNamespace(rooms=[])))
+    client._hds = MagicMock(get_system=AsyncMock(return_value=_FakeSnapshot(rooms=[])))
     client._snapshot_ttl_s = 1
     await client.get_snapshot()
     client.invalidate_snapshot()
@@ -158,7 +163,7 @@ async def test_client_wrapper_methods_and_context_manager(monkeypatch: pytest.Mo
     client = QuiltClient("user@example.com")
     await client.login()
 
-    snap = SimpleNamespace(
+    snap = _FakeSnapshot(
         spaces=[SimpleNamespace(id="space-1"), SimpleNamespace(id="space-2")],
         rooms=[SimpleNamespace(id="space-1"), SimpleNamespace(id="space-2")],
         indoor_units=[SimpleNamespace(id="idu-1"), SimpleNamespace(id="idu-2")],

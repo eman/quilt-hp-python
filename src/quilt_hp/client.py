@@ -17,6 +17,7 @@ import asyncio
 import contextlib
 import logging
 import time
+import weakref
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Protocol, Self, TypeVar
 
@@ -141,6 +142,10 @@ class QuiltClient:
         # Snapshot cache
         self._snapshot_cache: SystemSnapshot | None = None
         self._snapshot_cached_at: float = 0.0
+        # Snapshots returned per system that a caller still holds. Callers merge stream
+        # updates into them, and a refetch must not undo those. Weak, so ones fetched
+        # and discarded (e.g. to resolve an ID) neither pile up nor hide the one in use.
+        self._live_snapshots: dict[str, list[weakref.ref[SystemSnapshot]]] = {}
         # Single-flight guards: N concurrent 401s must trigger one Cognito
         # refresh, and N concurrent cold-cache reads one snapshot RPC.
         self._auth_lock = asyncio.Lock()
@@ -331,8 +336,12 @@ class QuiltClient:
         still fresh, the cached copy is returned without a network round-trip.
         Pass ``system_id`` to query a specific system (bypasses and does not
         populate the cache for the default system).
+
+        A fetch can overlap a stream update and return an older device report than
+        the stream delivered. Newer reports merged into any snapshot this client
+        returned for the system, and that you still hold, are therefore kept, also
+        after ``invalidate_snapshot()`` (see ``SystemSnapshot.keep_newer_reports``).
         """
-        hds = self._require_hds()
         sid = await self._resolve_system_id(system_id)
 
         # Only use cache for the default (unspecified) system_id
@@ -349,12 +358,23 @@ class QuiltClient:
                     logger.debug("Snapshot cache hit for system %s (filled while waiting)", sid)
                     return self._snapshot_cache
                 logger.debug("Snapshot cache miss for system %s", sid)
-                snapshot = await hds.get_system(sid)
+                snapshot = await self._fetch_snapshot(sid)
                 self._snapshot_cache = snapshot
                 self._snapshot_cached_at = time.monotonic()
                 return snapshot
 
-        return await hds.get_system(sid)
+        return await self._fetch_snapshot(sid)
+
+    async def _fetch_snapshot(self, system_id: str) -> SystemSnapshot:
+        """Fetch a snapshot, keeping newer device reports from ones still in use."""
+        snapshot = await self._require_hds().get_system(system_id)
+        # Looked up after the fetch, so updates that arrived during it count.
+        live = [ref for ref in self._live_snapshots.get(system_id, ()) if ref() is not None]
+        for ref in live:
+            if (previous := ref()) is not None:
+                snapshot.keep_newer_reports(previous)
+        self._live_snapshots[system_id] = [*live, weakref.ref(snapshot)]
+        return snapshot
 
     async def get_system_version(self, system_id: str | None = None) -> int | None:
         """Cheaply fetch the system's configuration version (a ~14-byte response).

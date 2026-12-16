@@ -140,7 +140,7 @@ _CARRIED_FIELDS = (
 )
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, weakref_slot=True)
 class SystemSnapshot:
     """Full system state from GetHomeDatastoreSystem."""
 
