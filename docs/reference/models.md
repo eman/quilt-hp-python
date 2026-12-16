@@ -265,6 +265,7 @@ class SpaceSettings:
     unoccupied_timeout_s: float
     safety_heating: SafetyHeatingMode
     hvac_controller_type: HvacControllerType
+    description: str
 ```
 
 Automation and safety configuration for the space.
@@ -354,6 +355,7 @@ class IndoorUnitSettings:
     presence_fence_right_m: float
     presence_fence_forward_m: float
     radar_sensor_distance_from_floor_m: float
+    outdoor_unit_port_raw: int
 ```
 
 Radar presence detection calibration. Fence values of `0.0` mean unconfigured (uses hardware maximum range).
@@ -532,6 +534,7 @@ class Controller:
     local_comms_expected_devices: int | None
     local_comms_reason: LocalCommsHealthReason
     local_comms_last_session_change: datetime | None
+    local_comms_updated_at: datetime | None
     view_state: ControllerViewState  # SLEEP, GLANCE, ACTIVE, INTERACTING
     screen_brightness: float | None  # 0.0–1.0
     radar_target_detected: bool | None  # the Dial's own mmWave radar
@@ -582,6 +585,7 @@ class QuiltSmartModule:
     local_comms_expected_devices: int | None
     local_comms_reason: LocalCommsHealthReason
     local_comms_last_session_change: datetime | None
+    local_comms_updated_at: datetime | None
     created_at: datetime | None
 ```
 
@@ -602,6 +606,7 @@ class WifiInfo:
     rx_invalid_fragments: int | None
     tx_excessive_retries: int | None
     ipv6: str | None
+    updated_at: datetime | None
 ```
 
 Properties: `connected` (the connection phase is `COMPLETED`; payloads without a phase count
@@ -650,6 +655,7 @@ class ComfortSetting:
     louver_fixed_position: float
     fan_speed_mode_raw: int
     fan_speed_percent_raw: float
+    updated_at: datetime | None
 ```
 
 A named HVAC preset. Spaces reference comfort settings by `controls.comfort_setting_id`.
@@ -665,6 +671,7 @@ class ScheduleDay:
     name: str
     space_id: str
     events: list[ScheduleEvent]
+    updated_at: datetime | None
 ```
 
 #### `ScheduleEvent`
@@ -678,6 +685,12 @@ class ScheduleEvent:
     heating_setpoint_c: float
     cooling_setpoint_c: float
     precondition: bool
+    # Wire values, kept so that writing an event back doesn't reset them:
+    fan_speed_mode_raw: int
+    fan_speed_percent_raw: float
+    louver_mode_raw: int
+    louver_fixed_position: float
+    schedule_execution_raw: int
 ```
 
 ---
@@ -690,6 +703,7 @@ class ScheduleWeek:
     id: str
     space_id: str
     days: list[ScheduleWeekDay]
+    updated_at: datetime | None
 ```
 
 #### `ScheduleWeekDay`
@@ -727,6 +741,7 @@ class Location:
     system_id: str
     timezone: str
     schedule_paused: bool
+    updated_at: datetime | None
 ```
 
 Location metadata embedded in `SystemSnapshot`.
@@ -798,6 +813,7 @@ class SoftwareUpdateInfo:
     current_progress: float
     total_progress: float
     progress_unit: SoftwareUpdateProgressUnit  # PERCENT, BYTES, SECONDS
+    updated_at: datetime | None
 ```
 
 Firmware/software update record associated with an indoor unit, outdoor unit, controller, or QSM.

@@ -12,9 +12,10 @@ fields and progress fields are empty/zero.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from enum import IntEnum
 
-from quilt_hp.models._helpers import enum_or
+from quilt_hp.models._helpers import enum_or, header_updated_at
 
 
 class SoftwareUpdateState(IntEnum):
@@ -77,6 +78,8 @@ class SoftwareUpdateInfo:
     """Total work in ``progress_unit`` units."""
     progress_unit: SoftwareUpdateProgressUnit
     """Unit for the progress values."""
+    updated_at: datetime | None = None
+    """When the server last stored this record."""
 
     @classmethod
     def from_proto(cls, proto: object) -> SoftwareUpdateInfo:
@@ -93,4 +96,5 @@ class SoftwareUpdateInfo:
             progress_unit=enum_or(
                 SoftwareUpdateProgressUnit, a.progress_unit, SoftwareUpdateProgressUnit.UNSPECIFIED
             ),
+            updated_at=header_updated_at(proto),
         )

@@ -45,6 +45,10 @@ class SpaceSettings:
     safety_heating: SafetyHeatingMode
     hvac_controller_type: HvacControllerType = HvacControllerType.UNSPECIFIED
     unknown_occupancy_mode: int = 0  # wire value of occupancy_mode if not known here, else 0
+    unknown_hvac_controller_type: int = (
+        0  # wire value of hvac_controller_type if not known here, else 0
+    )
+    description: str = ""
     unknown_safety_heating: int = 0  # wire value of safety_heating if not known here, else 0
 
 
@@ -80,6 +84,7 @@ class SpaceControls:
     comfort_setting_override: ComfortSettingOverride
     boost_mode: BoostMode = BoostMode.UNSPECIFIED
     unknown_hvac_mode: int = 0  # wire value of hvac_mode if not known here, else 0
+    unknown_boost_mode: int = 0  # wire value of boost_mode if not known here, else 0
 
     def display_setpoint_str(self, use_f: bool = False) -> str:
         """Human-readable setpoint string respecting °C/°F preference."""
@@ -274,6 +279,10 @@ def _space_from_proto(proto: object) -> Space:
             name=sg.name,
             timezone=sg.timezone,
             unknown_occupancy_mode=unknown_value(OccupancyMode, sg.occupancy),
+            unknown_hvac_controller_type=unknown_value(
+                HvacControllerType, sg.hvac_controller_type
+            ),
+            description=getattr(sg, "description", ""),
             unknown_safety_heating=unknown_value(SafetyHeatingMode, sg.safety_heating),
             occupancy_mode=enum_or(OccupancyMode, sg.occupancy, OccupancyMode.UNSPECIFIED),
             occupied_timeout_s=sg.occupied_timeout_s,
@@ -300,6 +309,7 @@ def _space_from_proto(proto: object) -> Space:
         controls = SpaceControls(
             hvac_mode=enum_or(HVACMode, c.hvac_mode, HVACMode.UNSPECIFIED),
             unknown_hvac_mode=unknown_value(HVACMode, c.hvac_mode),
+            unknown_boost_mode=unknown_value(BoostMode, c.boost_mode),
             temperature_setpoint_c=c.temperature_setpoint_c,
             cooling_setpoint_c=c.cooling_temperature_setpoint_c,
             heating_setpoint_c=c.heating_temperature_setpoint_c,

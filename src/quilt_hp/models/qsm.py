@@ -45,6 +45,7 @@ class WifiInfo:
     rx_invalid_fragments: int | None = None
     tx_excessive_retries: int | None = None
     ipv6: str | None = None
+    updated_at: datetime | None = None
 
     @property
     def snr_db(self) -> int | None:
@@ -94,6 +95,7 @@ class WifiInfo:
             rx_invalid_fragments=getattr(p, "rx_invalid_frag", None),
             tx_excessive_retries=getattr(p, "tx_excessive_retries", None),
             ipv6=getattr(p, "ipv6_address", "") or None,
+            updated_at=timestamp_or_none(getattr(p, "updated_ts", None)),
         )
 
 
@@ -156,6 +158,9 @@ class QuiltSmartModule:
     """
     created_at: datetime | None = None
     """When this module was added to the system."""
+    local_comms_updated_at: datetime | None = None
+    controls_absent: bool = False
+    """True for a partial update without controls; ``led_color_code`` is then meaningless."""
     controls_written_at: datetime | None = None
     """``header.updated_ts`` of the last update with controls. The server sets it when controls
     or settings are written; automatic changes, such as auto-away, may not advance it."""
@@ -203,6 +208,7 @@ class QuiltSmartModule:
             controls_updated_at=controls_updated_at(p),
             system_id=p.header.system_id,
             led_color_code=c.led_color_code if c is not None else 0,
+            controls_absent=c is None,
             sensors=sensors,
             hosted_wifi=_wifi(present_submsg(proto, "hosted_wifi_state")),
             ap_wifi=_wifi(present_submsg(proto, "ap_wifi_state")),
@@ -226,4 +232,5 @@ class QuiltSmartModule:
                 LocalCommsHealthReason.UNSPECIFIED,
             ),
             local_comms_last_session_change=local_comms_last_session_change(lc),
+            local_comms_updated_at=timestamp_or_none(getattr(lc, "updated_ts", None)),
         )

@@ -58,6 +58,9 @@ events) arrive as `StreamEvent.raw_bytes`: the `Notification` bytes, ready for
 `Notification.FromString()`.
 
 The server answers every subscription `append` with a `ControlEvent` of type `TOPIC_APPENDED`.
+The stream counts as connected, and `on_connected` runs, once the server has answered. A topic it
+refuses (`PERMISSION_DENIED`, `INVALID_APPEND_TOPIC`) is logged as a warning, and a
+`RECONNECT_REQUEST` makes the stream reconnect.
 Earlier releases described these as "heartbeats" and parsed the stream byte by byte against a model
 that was one nesting level off; the generated messages now match the wire exactly.
 
@@ -83,8 +86,8 @@ When the stream connection drops for any reason, `NotifierStream` enters a recon
 stateDiagram-v2
     [*] --> Running
     Running --> Running: SubscribeResponse received
-    Running --> Waiting: server closed the stream && budget remains
-    Running --> Fatal: server closed the stream && budget exhausted
+    Running --> Waiting: closed, silent or asked to reconnect && budget remains
+    Running --> Fatal: closed, silent or asked to reconnect && budget exhausted
     Running --> Ended: stop() called
     Running --> RpcError: AioRpcError
 
@@ -104,7 +107,7 @@ The back-off starts at `reconnect_delay_s` (default 1 second), doubles on each c
 
 The `UNAUTHENTICATED` path is special: the stream refreshes the token before waiting, because reconnecting immediately with a stale token would fail again. If the refresh itself fails, the stream gives up rather than entering an infinite retry loop with an invalid token.
 
-A stream that the server closes without an error is reconnected in the same way.
+The stream also reconnects in the same way when the server closes it without an error, asks for a reconnect, doesn't answer the subscription within 30 seconds (`const.RPC_TIMEOUT_S`), or stays silent for 11 minutes (`const.STREAM_SILENCE_LIMIT_S`). Devices report every 5 minutes, so that much silence usually means a broken stream. If every device is simply offline, the extra reconnect does no harm.
 
 The `max_reconnects` budget controls how many times the loop can iterate. `-1` means unlimited. When the budget is exhausted, a `QuiltStreamError` is stored in `stream.error` and error callbacks are invoked.
 

@@ -39,7 +39,7 @@ def test_to_wire_schedule_event_accepts_duck_typed_object() -> None:
     event = SimpleNamespace(
         start_s=7200,
         comfort_setting_id="cs-2",
-        hvac_mode=2,
+        hvac_mode=0,
         heating_setpoint_c=19.0,
         cooling_setpoint_c=24.0,
         precondition=False,

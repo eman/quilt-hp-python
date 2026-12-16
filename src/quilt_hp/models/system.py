@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from quilt_hp.models._helpers import _id_variants
+from quilt_hp.models._helpers import _id_variants, header_updated_at
 from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.diagnostics import (
@@ -64,6 +64,7 @@ _LOCAL_COMMS_FIELDS = (
     "local_comms_expected_devices",
     "local_comms_reason",
     "local_comms_last_session_change",
+    "local_comms_updated_at",
 )
 
 # Dial telemetry, all from ControllerState and dated by ``state_updated_at``.
@@ -77,6 +78,17 @@ _CONTROLLER_REPORT_FIELDS = (
 )
 
 
+# The Dial's home-network Wi-Fi link, all from hosted_wifi_state.
+_CONTROLLER_WIFI_FIELDS = (
+    "wifi_ssid",
+    "wifi_ip",
+    "wifi_signal_dbm",
+    "wifi_freq_mhz",
+    "wifi_bssid",
+    "wifi_last_seen",
+    "hosted_wifi",
+)
+
 _SENSOR_REPORT_FIELDS = (
     "updated_at",
     "ambient_temperature_c",
@@ -87,7 +99,8 @@ _SENSOR_REPORT_FIELDS = (
     "sequence_number",
 )
 
-# For each entity list, the parts that are dated separately: (path to the date, fields it dates).
+# For each entity list, the parts that are dated separately: (path to the date, fields it dates,
+# or none for every field).
 # A fetch or a late stream update can return an older version of any one of them.
 _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "spaces": (
@@ -129,6 +142,10 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     ),
     "controllers": (
         ("state_updated_at", _CONTROLLER_REPORT_FIELDS),
+        ("wifi_last_seen", _CONTROLLER_WIFI_FIELDS),
+        ("ap_wifi.updated_at", ("ap_wifi",)),
+        ("p2p_wifi.updated_at", ("p2p_wifi",)),
+        ("local_comms_updated_at", _LOCAL_COMMS_FIELDS),
         (
             "controls_written_at",
             (
@@ -142,10 +159,25 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     ),
     "quilt_smart_modules": (
         ("sensors.updated_at", ("sensors",)),
+        ("hosted_wifi.updated_at", ("hosted_wifi",)),
+        ("ap_wifi.updated_at", ("ap_wifi",)),
+        ("p2p_wifi.updated_at", ("p2p_wifi",)),
+        ("local_comms_updated_at", _LOCAL_COMMS_FIELDS),
         ("controls_written_at", ("controls_written_at", "controls_updated_at", "led_color_code")),
     ),
     "remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
     "controller_remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
+    # These are replaced whole.
+    **{
+        kind: (("updated_at", ()),)
+        for kind in (
+            "comfort_settings",
+            "schedule_weeks",
+            "schedule_days",
+            "software_update_infos",
+            "locations",
+        )
+    },
 }
 
 
@@ -196,7 +228,8 @@ def _newer_parts(kind: str, previous: object, current: object) -> dict[str, Any]
         else:
             newer = _is_newer(_date(previous, path), _date(current, path))
         if newer:
-            kept.update({name: getattr(previous, name) for name in names})
+            every = (f.name for f in fields(cast("Any", previous)) if f.init)
+            kept.update({name: getattr(previous, name) for name in names or every})
     return kept
 
 
@@ -209,6 +242,7 @@ class Location:
     system_id: str
     timezone: str
     schedule_paused: bool  # True when SCHEDULE_EXECUTION_PAUSED
+    updated_at: datetime | None = None
 
     @classmethod
     def from_proto(cls, proto: object) -> Location:
@@ -224,6 +258,7 @@ class Location:
                 proto.controls.schedule_execution  # type: ignore[attr-defined]
                 == hds.SCHEDULE_EXECUTION_PAUSED
             ),
+            updated_at=header_updated_at(proto),
         )
 
 
@@ -405,7 +440,7 @@ class SystemSnapshot:
         timestamp. Controls and settings are compared by ``controls_written_at`` and
         ``settings_written_at``, which the server sets, and controls then by
         ``controls_updated_at``. The set of devices always comes from this snapshot, as does a
-        device it reports with no state (offline). Wi-Fi and mesh details are not compared.
+        device it reports with no state (offline).
         """
         if previous is self:
             return
@@ -415,6 +450,10 @@ class SystemSnapshot:
             for i, entity in enumerate(entities):
                 if entity.id in old and (newer := _newer_parts(kind, old[entity.id], entity)):
                     entities[i] = replace(entity, **newer)
+        if self.locations:
+            self.timezone = self.locations[0].timezone
+        for space in self.spaces:
+            self.enrich_space(space)
 
     def apply_space(self, space: Space) -> Space:
         """Enrich and patch a stream-updated Space into the snapshot.
@@ -668,12 +707,10 @@ class SystemSnapshot:
                     updates["software_update_info_id"] = c.software_update_info_id
                 if ctrl.firmware_update_info_id is None and c.firmware_update_info_id:
                     updates["firmware_update_info_id"] = c.firmware_update_info_id
-                if ctrl.wifi_ssid is None and c.wifi_ssid is not None:
-                    updates["wifi_ssid"] = c.wifi_ssid
-                    updates["wifi_ip"] = c.wifi_ip
-                    updates["wifi_signal_dbm"] = c.wifi_signal_dbm
-                    updates["wifi_freq_mhz"] = c.wifi_freq_mhz
-                    updates["wifi_last_seen"] = c.wifi_last_seen
+                if ctrl.hosted_wifi is None and ctrl.wifi_last_seen is None:
+                    # hosted_wifi_state absent from the diff
+                    for name in _CONTROLLER_WIFI_FIELDS:
+                        updates[name] = getattr(c, name)
                 if ctrl.ap_wifi is None and c.ap_wifi is not None:
                     updates["ap_wifi"] = c.ap_wifi
                 if ctrl.p2p_wifi is None and c.p2p_wifi is not None:
@@ -720,9 +757,9 @@ class SystemSnapshot:
                 updates = _newer_parts("quilt_smart_modules", q, qsm)
                 if not qsm.system_id and q.system_id:
                     updates["system_id"] = q.system_id
-                # controls absent: led_color_code defaults to 0
-                if qsm.led_color_code == 0 and q.led_color_code != 0:
+                if qsm.controls_absent:
                     updates["led_color_code"] = q.led_color_code
+                    updates["controls_absent"] = q.controls_absent
                 if qsm.software_update_info_id is None and q.software_update_info_id:
                     updates["software_update_info_id"] = q.software_update_info_id
                 if qsm.firmware_update_info_id is None and q.firmware_update_info_id:
@@ -843,12 +880,14 @@ class SystemSnapshot:
 
         Update records are replaced wholesale: an all-empty/zero record is a
         legitimate state ("no update pending"), so there is no absence
-        sentinel to preserve against.
+        sentinel to preserve against. An older record is ignored.
         """
         if self._is_removed("software_update_info", sui.id):
             return sui
         for i, existing in enumerate(self.software_update_infos):
             if existing.id == sui.id:
+                newer = _newer_parts("software_update_infos", existing, sui)
+                sui = replace(sui, **newer) if newer else sui
                 self.software_update_infos[i] = sui
                 return sui
         self.software_update_infos.append(sui)

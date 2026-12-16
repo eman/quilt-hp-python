@@ -221,6 +221,7 @@ async def test_backoff_and_budget_reset_after_healthy_connection(
         calls += 1
         # Each connection lives 120s (> healthy threshold) before the server
         # recycles it — with per-lifetime counting the old code died here.
+        stream._answered_at = clock["now"]
         clock["now"] += 120.0
         if calls >= 4:
             stream._running = False
@@ -281,11 +282,10 @@ async def test_on_connected_fires_per_connect_and_unsubscribe_detaches() -> None
     connected: list[str] = []
     unsubscribe = stream.on_connected(lambda: connected.append("up"))
 
-    async def _empty_iter() -> asyncio.AsyncIterator[object]:
-        return
-        yield
+    async def _answered() -> asyncio.AsyncIterator[object]:
+        yield SimpleNamespace(event=SimpleNamespace(control_events=[], notifier_events=[]))
 
-    stream._stub = MagicMock(Subscribe=lambda *_a, **_k: _empty_iter())
+    stream._stub = MagicMock(Subscribe=lambda *_a, **_k: _answered())
     await stream._run_one_stream()
     assert connected == ["up"]
 

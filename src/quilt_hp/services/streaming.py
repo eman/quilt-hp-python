@@ -22,6 +22,7 @@ import grpc.aio
 from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp._proto import quilt_notifier_pb2 as notifier
 from quilt_hp._proto import quilt_notifier_pb2_grpc as notifier_grpc
+from quilt_hp.const import RPC_TIMEOUT_S, STREAM_SILENCE_LIMIT_S
 from quilt_hp.exceptions import QuiltStreamError
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import NotificationType
@@ -103,8 +104,14 @@ async def _dispatch[T](cb: Callable[[T], Awaitable[None] | None], arg: T) -> Non
         await result
 
 
-class _StreamClosedError(Exception):
-    """The server ended the stream without an error status."""
+_REFUSED_TOPIC_EVENTS: dict[int, str] = {
+    notifier.CONTROL_EVENT_TYPE_INVALID_APPEND_TOPIC: "invalid topic",
+    notifier.CONTROL_EVENT_TYPE_PERMISSION_DENIED: "permission denied",
+}
+
+
+class _ReconnectError(Exception):
+    """The stream needs a new connection, though the RPC didn't fail. Says why."""
 
 
 @dataclass(slots=True)
@@ -203,6 +210,7 @@ class NotifierStream:
     _error: Exception | None = field(default=None, init=False)
     _last_event_at: float | None = field(default=None, init=False)
     _stream_state: str = field(default="idle", init=False)
+    _answered_at: float | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         factory = cast(
@@ -310,6 +318,8 @@ class NotifierStream:
     def on_connected(self, callback: ConnectedCallback) -> Unsubscribe:
         """Register a callback invoked on every successful (re)connect.
 
+        It runs once the server has answered the subscription.
+
         Events published while the stream was disconnected are lost; use this
         to re-fetch a snapshot after a reconnect and close the gap.
         """
@@ -322,7 +332,10 @@ class NotifierStream:
 
     @property
     def is_connected(self) -> bool:
-        """Whether the stream currently has an active connection."""
+        """Whether the server has answered the current connection's subscription.
+
+        A stream that then stays silent for ``const.STREAM_SILENCE_LIMIT_S`` is reconnected.
+        """
         return self._stream_state == "connected"
 
     @property
@@ -565,25 +578,27 @@ class NotifierStream:
                 metadata=metadata,
             )
             self._active_call = call
-        self._stream_state = "connected"
-        # Iterate a snapshot: a callback may unsubscribe itself (or others)
-        # while being dispatched.
-        for connected_cb in list(self._connected_callbacks):
-            try:
-                result = connected_cb()
-                if asyncio.iscoroutine(result):
-                    await result
-            except Exception:
-                logger.exception("Error in connected callback")
+        self._stream_state = "connecting"
+        answered = False
+        responses = aiter(call)
         try:
-            async for response in call:
+            while True:
+                try:
+                    response = await self._next_response(responses, answered=answered)
+                except StopAsyncIteration:
+                    return
+                if not answered:
+                    # Opening the call proves nothing: the server answers every subscription.
+                    answered = True
+                    self._answered_at = time.monotonic()
+                    self._stream_state = "connected"
+                    await self._notify_connected()
                 saw_event = False
+                reconnect = False
                 batch = response.event
                 for ctrl in batch.control_events:
                     saw_event = True
-                    if logger.isEnabledFor(logging.DEBUG):
-                        event_name = notifier.ControlEventType.Name(ctrl.type)
-                        logger.debug("Control event: %s topics=%s", event_name, list(ctrl.topics))
+                    reconnect |= self._handle_control_event(ctrl)
 
                 for evt in batch.notifier_events:
                     try:
@@ -598,9 +613,50 @@ class NotifierStream:
                     await self._dispatch_parsed_event(parsed)
                 if saw_event:
                     self._last_event_at = time.monotonic()
+                if reconnect:
+                    raise _ReconnectError("asked to reconnect by the server")
         finally:
             if self._active_call is call:
                 self._active_call = None
+            cancel = getattr(call, "cancel", None)
+            if callable(cancel):
+                cancel()  # no-op if the call has ended
+
+    async def _next_response(
+        self, responses: AsyncIterator[notifier.SubscribeResponse], *, answered: bool
+    ) -> notifier.SubscribeResponse:
+        """The next response, or ``_ReconnectError`` if the stream stays silent too long."""
+        limit = STREAM_SILENCE_LIMIT_S if answered else RPC_TIMEOUT_S
+        try:
+            async with asyncio.timeout(limit) as timer:
+                return await anext(responses)
+        except TimeoutError:
+            if not timer.expired():
+                raise
+            raise _ReconnectError(f"silent for {limit:.0f}s") from None
+
+    async def _notify_connected(self) -> None:
+        # Iterate a snapshot: a callback may unsubscribe itself (or others)
+        # while being dispatched.
+        for connected_cb in list(self._connected_callbacks):
+            try:
+                result = connected_cb()
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception:
+                logger.exception("Error in connected callback")
+
+    def _handle_control_event(self, event: notifier.ControlEvent) -> bool:
+        """Log a control event; True if it asks for a reconnect."""
+        kind = event.type
+        if kind in _REFUSED_TOPIC_EVENTS:
+            logger.warning(
+                "Server refused %d stream topic(s): %s; no updates will arrive for them",
+                len(event.topics),
+                _REFUSED_TOPIC_EVENTS[kind],
+            )
+        logger.debug("Control event: type=%s topics=%s", kind, list(event.topics))
+        return kind == notifier.CONTROL_EVENT_TYPE_RECONNECT_REQUEST
 
     async def _prepare_reconnect(self, delay: float) -> bool:
         """Back off, then reset the request queue.  Returns True when stopped."""
@@ -619,20 +675,27 @@ class NotifierStream:
             self._request_queue = asyncio.Queue()
         return False
 
+    def _was_healthy(self) -> bool:
+        """True if the last connection was answered and then stayed up for a while."""
+        return (
+            self._answered_at is not None
+            and time.monotonic() - self._answered_at >= _HEALTHY_CONNECTION_S
+        )
+
     async def _run_stream_with_reconnect(self) -> None:
         """Run the stream with automatic reconnect and exponential back-off."""
         attempt = 0
         delay = self._reconnect_delay_s
 
         while self._running:
-            connected_at = time.monotonic()
+            self._answered_at = None
             try:
                 self._error = None
                 await self._run_one_stream()
                 if not self._running:
                     break
                 # The server closed the stream without an error: reconnect like any other drop.
-                raise _StreamClosedError("closed by the server")
+                raise _ReconnectError("closed by the server")
             except grpc.aio.AioRpcError as exc:
                 if not self._running:
                     break
@@ -640,7 +703,7 @@ class NotifierStream:
                 # reconnect budget and back-off: max_reconnects bounds
                 # *consecutive* failures, and routine server-side stream
                 # recycling must not permanently escalate the delay.
-                if time.monotonic() - connected_at >= _HEALTHY_CONNECTION_S:
+                if self._was_healthy():
                     attempt = 0
                     delay = self._reconnect_delay_s
                 is_unauth = exc.code() == grpc.StatusCode.UNAUTHENTICATED
@@ -715,21 +778,22 @@ class NotifierStream:
                 # on_error like any other fatal condition.
                 if not self._running:
                     break
-                if time.monotonic() - connected_at >= _HEALTHY_CONNECTION_S:
+                if self._was_healthy():
                     attempt = 0
                     delay = self._reconnect_delay_s
                 if self._max_reconnects >= 0 and attempt >= self._max_reconnects:
-                    if isinstance(exc, _StreamClosedError):
-                        logger.error("Stream closed by the server; max reconnects reached")
+                    if isinstance(exc, _ReconnectError):
+                        logger.error("Stream %s; max reconnects reached", exc)
                     else:
                         logger.exception("Unexpected stream error; max reconnects reached")
                     self._error = QuiltStreamError(f"Stream error: {exc}")
                     self._stream_state = "error"
                     break
                 self._stream_state = "reconnecting"
-                if isinstance(exc, _StreamClosedError):
+                if isinstance(exc, _ReconnectError):
                     logger.info(
-                        "Stream closed by the server; reconnecting in %.1fs (attempt %d)",
+                        "Stream %s; reconnecting in %.1fs (attempt %d)",
+                        exc,
                         delay,
                         attempt + 1,
                     )

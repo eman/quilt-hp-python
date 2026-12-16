@@ -46,8 +46,8 @@ def grpc_host(env: Environment) -> str:
 COGNITO_REGION = "us-west-2"
 COGNITO_CLIENT_ID = "6lef74vtc8p7pgu47nmqubd9vn"
 
-# App version sent with every gRPC call
-APP_VERSION = "1.0.26"
+# App version sent with every gRPC call: the one the protos were last synced from
+APP_VERSION = "1.0.35"
 
 # Common placeholder / sentinel values seen in app and wire data.
 EMPTY_COMFORT_SETTING_ID_SENTINEL: str = ""
@@ -77,6 +77,11 @@ DEVICE_ONLINE_WINDOW = timedelta(minutes=11)
 # How long one request may take. Keepalive catches a dead connection, but not a server that
 # accepts a request and never answers it. Does not apply to the notifier stream.
 RPC_TIMEOUT_S = 30.0
+
+# How long the notifier stream may stay silent before it is reconnected. Devices report every
+# 300 s, so this allows two missed reports. The server may still be there with nothing to say
+# (every device offline), so silence only causes a reconnect, never an error.
+STREAM_SILENCE_LIMIT_S = DEVICE_ONLINE_WINDOW.total_seconds()
 
 # gRPC keepalive settings
 GRPC_CHANNEL_OPTIONS: list[tuple[str, int]] = [

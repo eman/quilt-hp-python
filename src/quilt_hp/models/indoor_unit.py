@@ -101,6 +101,7 @@ class IndoorUnitSettings:
     presence_fence_right_m: float  # detection zone right boundary
     presence_fence_forward_m: float  # detection zone forward boundary (depth)
     radar_sensor_distance_from_floor_m: float  # mounting height calibration
+    outdoor_unit_port_raw: int = 0  # assigned_outdoor_unit_terminal_port
 
 
 @dataclass(slots=True)
@@ -602,6 +603,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             presence_fence_right_m=st.presence_fence_right_m,
             presence_fence_forward_m=st.presence_fence_forward_m,
             radar_sensor_distance_from_floor_m=st.radar_sensor_distance_from_floor_m,
+            outdoor_unit_port_raw=getattr(st, "assigned_outdoor_unit_terminal_port", 0),
         )
     else:
         settings = IndoorUnitSettings(

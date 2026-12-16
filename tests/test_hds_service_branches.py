@@ -57,10 +57,14 @@ async def test_hds_success_paths(monkeypatch: pytest.MonkeyPatch) -> None:
             heating_setpoint_c=20.0,
             cooling_setpoint_c=24.0,
             comfort_setting_id="comfort",
+            boost_mode=SimpleNamespace(value=0),
+            unknown_boost_mode=0,
         ),
         settings=SimpleNamespace(
             name="Living",
             timezone="UTC",
+            description="",
+            hvac_controller_type=SimpleNamespace(value=1),
             occupied_timeout_s=10.0,
             unoccupied_timeout_s=20.0,
             occupancy_mode=SimpleNamespace(value=1),
@@ -75,6 +79,7 @@ async def test_hds_success_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         system_id="sys-1",
         controls=SimpleNamespace(
             fan_speed=SimpleNamespace(to_wire=lambda: (1, 20)),
+            fan_speed_mode_raw=0,
             louver_mode=SimpleNamespace(value=1),
             louver_fixed_position=0.0,
             led_color_code=1,
@@ -89,6 +94,7 @@ async def test_hds_success_paths(monkeypatch: pytest.MonkeyPatch) -> None:
             presence_fence_right_m=0.0,
             presence_fence_forward_m=0.0,
             radar_sensor_distance_from_floor_m=0.0,
+            outdoor_unit_port_raw=0,
         ),
     )
     assert await svc.update_indoor_unit(idu, led_color_code=2) == "idu"
@@ -104,6 +110,8 @@ async def test_hds_success_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         fan_speed=SimpleNamespace(to_wire=lambda: (1, 25)),
         fan_speed_mode_raw=1,
         fan_speed_percent_raw=25.0,
+        louver_mode=SimpleNamespace(value=1),
+        louver_fixed_position=0.0,
         type=SimpleNamespace(value=1),
     )
     assert await svc.update_comfort_setting(comfort, name="Sleep") == "comfort"
@@ -151,10 +159,14 @@ async def test_hds_error_paths(monkeypatch: pytest.MonkeyPatch) -> None:
             heating_setpoint_c=20.0,
             cooling_setpoint_c=24.0,
             comfort_setting_id="comfort",
+            boost_mode=SimpleNamespace(value=0),
+            unknown_boost_mode=0,
         ),
         settings=SimpleNamespace(
             name="Living",
             timezone="UTC",
+            description="",
+            hvac_controller_type=SimpleNamespace(value=1),
             occupied_timeout_s=10.0,
             unoccupied_timeout_s=20.0,
             occupancy_mode=SimpleNamespace(value=1),

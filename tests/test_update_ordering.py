@@ -1,26 +1,22 @@
-"""Older data must not replace newer, and a closed stream must reconnect."""
+"""Older data must not replace newer."""
 
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
-import grpc
-import grpc.aio
-
 from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp.client import QuiltClient
-from quilt_hp.exceptions import QuiltStreamError
+from quilt_hp.models.controller import Controller
+from quilt_hp.models.enums import ComfortSettingType, WifiConnectionState
+from quilt_hp.models.qsm import QuiltSmartModule
 from quilt_hp.models.space import Space
 from quilt_hp.models.system import SystemSnapshot
-from quilt_hp.services.streaming import NotifierStream
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    import pytest
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 LATER = T0 + timedelta(milliseconds=400)  # same second: whole seconds can't order these
@@ -37,6 +33,11 @@ def _system(n: int, config_at: datetime, report_at: datetime) -> hds.HomeDatasto
         p.quilt_smart_modules,
         p.remote_sensors,
         p.controller_remote_sensors,
+        p.comfort_settings,
+        p.schedule_days,
+        p.schedule_weeks,
+        p.locations,
+        p.software_update_infos,
     ):
         kind.add().header.object_id = "x"
         kind[0].header.updated_ts.FromDatetime(config_at)
@@ -50,6 +51,14 @@ def _system(n: int, config_at: datetime, report_at: datetime) -> hds.HomeDatasto
         p.quilt_smart_modules[0].state,
         p.remote_sensors[0].state,
         p.controller_remote_sensors[0].state,
+        p.controllers[0].hosted_wifi_state,
+        p.controllers[0].ap_wifi_state,
+        p.controllers[0].p2p_wifi_state,
+        p.controllers[0].local_comms_health,
+        p.quilt_smart_modules[0].hosted_wifi_state,
+        p.quilt_smart_modules[0].ap_wifi_state,
+        p.quilt_smart_modules[0].p2p_wifi_state,
+        p.quilt_smart_modules[0].local_comms_health,
     ):
         msg.updated_ts.FromDatetime(report_at)
     space, idu, dial = p.spaces[0], p.indoor_units[0], p.controllers[0]
@@ -70,6 +79,16 @@ def _system(n: int, config_at: datetime, report_at: datetime) -> hds.HomeDatasto
     p.quilt_smart_modules[0].state.als_illuminance_raw = n
     p.remote_sensors[0].state.ambient_temperature_c = n
     p.controller_remote_sensors[0].state.ambient_temperature_c = n
+    for device in (dial, p.quilt_smart_modules[0]):
+        for wifi in (device.hosted_wifi_state, device.ap_wifi_state, device.p2p_wifi_state):
+            wifi.ssid = wifi.bssid = f"net {n}"
+        device.local_comms_health.visible_devices_count = n
+    p.comfort_settings[0].attributes.name = f"Preset {n}"
+    p.schedule_days[0].attributes.name = f"Day {n}"
+    p.schedule_weeks[0].days.add(weekday=n)  # type: ignore[arg-type]
+    p.locations[0].attributes.name = f"Home {n}"
+    p.locations[0].attributes.tz_identifier = f"Zone/{n}"
+    p.software_update_infos[0].attributes.target_version = f"v{n}"
     return p
 
 
@@ -85,6 +104,12 @@ CONFIG: dict[str, Callable[[SystemSnapshot], Any]] = {
     "led": lambda s: s.indoor_units[0].controls.led_color_code,
     "dial name": lambda s: s.controllers[0].name[-1],
     "dial mode": lambda s: s.controllers[0].remote_sensor_mode,
+    "preset name": lambda s: s.comfort_settings[0].name[-1],
+    "day name": lambda s: s.schedule_days[0].name[-1],
+    "week name": lambda s: s.schedule_weeks[0].days[0].weekday,
+    "timezone name": lambda s: s.timezone[-1],  # type: ignore[index]
+    "home name": lambda s: s.locations[0].name[-1],
+    "update name": lambda s: s.software_update_infos[0].target_version[-1],
     "module led": lambda s: s.quilt_smart_modules[0].led_color_code,
 }
 CONTROLS = {name: get for name, get in CONFIG.items() if not name.endswith("name")}
@@ -96,6 +121,14 @@ REPORTS: dict[str, Callable[[SystemSnapshot], Any]] = {
     "compressor": lambda s: s.outdoor_units[0].performance_data.compressor_frequency_hz,  # type: ignore[union-attr]
     "dial temp": lambda s: s.controllers[0].ambient_temperature_c,
     "light": lambda s: s.quilt_smart_modules[0].sensors.als_illuminance_raw,  # type: ignore[union-attr]
+    "dial ssid": lambda s: s.controllers[0].wifi_ssid[-1],  # type: ignore[index]
+    "dial bssid": lambda s: s.controllers[0].wifi_bssid[-1],  # type: ignore[index]
+    "dial wifi": lambda s: s.controllers[0].hosted_wifi.ssid[-1],  # type: ignore[union-attr,index]
+    "dial ap": lambda s: s.controllers[0].ap_wifi.ssid[-1],  # type: ignore[union-attr,index]
+    "dial mesh": lambda s: s.controllers[0].local_comms_visible_devices,
+    "module wifi": lambda s: s.quilt_smart_modules[0].hosted_wifi.ssid[-1],  # type: ignore[union-attr,index]
+    "module p2p": lambda s: s.quilt_smart_modules[0].p2p_wifi.ssid[-1],  # type: ignore[union-attr,index]
+    "module mesh": lambda s: s.quilt_smart_modules[0].local_comms_visible_devices,
     "sensor temp": lambda s: s.remote_sensors[0].ambient_temperature_c,
     "dial sensor temp": lambda s: s.controller_remote_sensors[0].ambient_temperature_c,
 }
@@ -113,6 +146,11 @@ def _apply_all(target: SystemSnapshot, source: SystemSnapshot) -> None:
     target.apply_qsm(source.quilt_smart_modules[0])
     target.apply_remote_sensor(source.remote_sensors[0])
     target.apply_controller_remote_sensor(source.controller_remote_sensors[0])
+    target.apply_software_update_info(source.software_update_infos[0])
+    # Not streamed, so only a fetch can bring a newer one.
+    for kind in ("comfort_settings", "schedule_days", "schedule_weeks", "locations"):
+        if getattr(source, kind)[0].updated_at > getattr(target, kind)[0].updated_at:
+            setattr(target, kind, getattr(source, kind))
 
 
 async def _refetch(current: SystemSnapshot, reply: SystemSnapshot) -> SystemSnapshot:
@@ -213,62 +251,40 @@ async def test_controls_dated_in_the_future_do_not_outrank_an_automatic_change()
     assert _values(fresh, CONTROLS) == {2}
 
 
-# ─── Stream closed by the server ─────────────────────────────────────────────
+def test_module_led_can_be_set_to_zero() -> None:
+    snapshot = _snapshot(1, T0, T0)
+    off = hds.QuiltSmartModule(header=hds.EntityMetadata(object_id="x"))
+    off.controls.SetInParent()  # no dates at all
+    assert snapshot.apply_qsm(QuiltSmartModule.from_proto(off)).led_color_code == 0
 
 
-class _ClosesStream(grpc.GenericRpcHandler):  # type: ignore[misc]
-    """Ends the first ``closes`` streams with an OK status, then keeps one open."""
-
-    def __init__(self, closes: int) -> None:
-        self.closes = closes
-        self.calls = 0
-        self.kept_open = asyncio.Event()
-
-    def service(self, handler_call_details: object) -> object:
-        async def handler(requests: object, context: object) -> Any:
-            self.calls += 1
-            if self.calls > self.closes:
-                self.kept_open.set()
-                await asyncio.sleep(60)
-            return
-            yield b""
-
-        return grpc.stream_stream_rpc_method_handler(handler)
+def test_dial_update_without_wifi_keeps_the_whole_link() -> None:
+    snapshot = _snapshot(1, T0, T0)
+    bare = Controller.from_proto(hds.Controller(header=hds.EntityMetadata(object_id="x")))
+    merged = snapshot.apply_controller(bare)
+    assert (merged.wifi_ssid, merged.wifi_bssid) == ("net 1", "net 1")
 
 
-async def test_stream_reconnects_after_a_close_without_error() -> None:
-    handler, server = _ClosesStream(closes=2), grpc.aio.server()
-    server.add_generic_rpc_handlers((handler,))
-    port = server.add_insecure_port("127.0.0.1:0")
-    await server.start()
-    errors: list[Exception] = []
-    connects: list[int] = []
-    try:
-        async with grpc.aio.insecure_channel(f"127.0.0.1:{port}") as channel:
-            stream = NotifierStream.create(channel, ["t"], reconnect_delay_s=0.01)
-            stream.on_error(errors.append)
-            stream.on_connected(lambda: connects.append(1))
-            async with stream:
-                await asyncio.wait_for(handler.kept_open.wait(), 5)
-                assert stream.is_connected
-            assert stream.stream_state == "stopped"
-    finally:
-        await server.stop(0)
-    assert len(connects) == 3
-    assert errors == []
+def test_undated_wifi_disconnect_is_not_taken_for_an_absent_link() -> None:
+    snapshot = _snapshot(1, T0, T0)
+    proto = hds.Controller(header=hds.EntityMetadata(object_id="x"))
+    proto.hosted_wifi_state.wifi_state = WifiConnectionState.DISCONNECTED  # type: ignore[assignment]
+    merged = snapshot.apply_controller(Controller.from_proto(proto))
+    assert merged.hosted_wifi is not None
+    assert not merged.hosted_wifi.connected
+    assert merged.wifi_ssid is None
 
 
-async def test_repeated_closes_exhaust_the_budget_and_report_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    stream = NotifierStream.create(
-        grpc.aio.insecure_channel("127.0.0.1:1"), ["t"], max_reconnects=2, reconnect_delay_s=0.001
+async def test_kept_preset_type_decides_whether_a_room_is_away() -> None:
+    def system(kind: ComfortSettingType, at: datetime) -> SystemSnapshot:
+        p = _system(1, T0, T0)
+        p.spaces[0].controls.comfort_setting_id_string = "x"
+        p.comfort_settings[0].attributes.type = kind  # type: ignore[assignment]
+        p.comfort_settings[0].header.updated_ts.FromDatetime(at)
+        return SystemSnapshot.from_proto(p)
+
+    fresh = await _refetch(
+        system(ComfortSettingType.AWAY, LATER), system(ComfortSettingType.ACTIVE, T0)
     )
-    run = AsyncMock(return_value=None)
-    monkeypatch.setattr(stream, "_run_one_stream", run)
-    errors: list[Exception] = []
-    stream.on_error(errors.append)
-    await stream.run_forever()
-    assert run.await_count == 3
-    assert stream.stream_state == "error"
-    assert isinstance(errors[0], QuiltStreamError)
+    assert fresh.comfort_settings[0].type is ComfortSettingType.AWAY
+    assert fresh.spaces[0].is_away

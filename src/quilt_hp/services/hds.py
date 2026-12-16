@@ -58,13 +58,23 @@ def _now_ts() -> Timestamp:
 def _to_wire_schedule_event(event: ScheduleEvent | hds.ScheduleEvent) -> hds.ScheduleEvent:
     if isinstance(event, hds.ScheduleEvent):
         return event
+
+    def extra(name: str) -> Any:
+        # Objects that only have ScheduleEvent's required attributes are accepted too.
+        return getattr(event, name, 0)
+
     return hds.ScheduleEvent(
         start_s=event.start_s,
         comfort_setting_id=event.comfort_setting_id,
-        hvac_mode=cast("hds.HVACMode.ValueType", event.hvac_mode or event.unknown_hvac_mode),
+        hvac_mode=cast("hds.HVACMode.ValueType", event.hvac_mode or extra("unknown_hvac_mode")),
         heating_temperature_setpoint_c=event.heating_setpoint_c,
         cooling_temperature_setpoint_c=event.cooling_setpoint_c,
         precondition=event.precondition,
+        fan_speed_mode=extra("fan_speed_mode_raw"),
+        fan_speed_percent=extra("fan_speed_percent_raw"),
+        louver_mode=extra("louver_mode_raw"),
+        louver_fixed_position=extra("louver_fixed_position"),
+        schedule_execution=extra("schedule_execution_raw"),
     )
 
 
@@ -316,6 +326,8 @@ class HomeDatastoreService:
             "comfort_setting_override": cs_override,
             "comfort_setting_id_string": cs_id,
         }
+        if mode is None:
+            controls_kwargs["boost_mode"] = c.boost_mode.value or c.unknown_boost_mode
         if mode_enum != HVACMode.DRY:
             controls_kwargs["temperature_setpoint_c"] = temp_setpoint
             controls_kwargs["heating_temperature_setpoint_c"] = heat
@@ -357,6 +369,11 @@ class HomeDatastoreService:
             settings=hds.SpaceSettings(
                 name=s.name,
                 timezone=s.timezone,
+                description=s.description,
+                hvac_controller_type=cast(
+                    "hds.HvacControllerType.ValueType",
+                    s.hvac_controller_type.value or s.unknown_hvac_controller_type,
+                ),
                 occupied_timeout_s=(
                     occupied_timeout_s if occupied_timeout_s is not None else s.occupied_timeout_s
                 ),
@@ -452,9 +469,18 @@ class HomeDatastoreService:
     ) -> IndoorUnit:
         """Update indoor unit controls (fan, louver, LED)."""
         c = idu.controls
-        fan_mode_val, fan_pct = (
-            fan_speed.to_wire() if fan_speed is not None else c.fan_speed.to_wire()
-        )
+        if fan_speed is not None:
+            fan_mode_val, fan_pct = fan_speed.to_wire()
+        elif c.fan_speed_mode_raw or c.fan_speed == FanSpeed.AUTO:
+            # Raw, because an unspecified mode (0) also reads as AUTO.
+            fan_mode_val, fan_pct = c.fan_speed_mode_raw, c.fan_speed_percent_raw
+        else:
+            fan_mode_val, fan_pct = c.fan_speed.to_wire()
+        # Without this, changing the fan would drop an explicit OFF and the light, whose
+        # brightness is kept while off, would count as on. A light change leaves it unset, so
+        # that the new colour and brightness decide.
+        changes_light = not (led_color_code is None and led_brightness is None)
+        led_state = 0 if changes_light else c.led_state.value or c.unknown_led_state
         diff = hds.IndoorUnit(
             header=hds.EntityMetadata(
                 object_id=idu.id,
@@ -477,6 +503,7 @@ class HomeDatastoreService:
                 led_color_brightness_percent=(
                     led_brightness if led_brightness is not None else c.led_brightness
                 ),
+                led_state=cast("hds.LightState.ValueType", led_state),
                 led_animation=cast(
                     "hds.LightAnimation.ValueType",
                     led_animation
@@ -516,6 +543,9 @@ class HomeDatastoreService:
                 updated_ts=_now_ts(),
                 name=st.name,
                 description=st.description,
+                assigned_outdoor_unit_terminal_port=cast(
+                    "hds.AssignedOutdoorUnitTerminalPort.ValueType", st.outdoor_unit_port_raw
+                ),
                 light_brightness_default_percent=(
                     light_brightness_default
                     if light_brightness_default is not None
@@ -586,6 +616,11 @@ class HomeDatastoreService:
                 ),
                 fan_speed_mode=cast("hds.FanSpeedMode.ValueType", fan_mode_val),
                 fan_speed_percent=fan_pct,
+                louver_mode=cast(
+                    "hds.IndoorUnitLouverMode.ValueType",
+                    setting.louver_mode.value or setting.unknown_louver_mode,
+                ),
+                louver_fixed_position=setting.louver_fixed_position,
                 type=cast(
                     "hds.ComfortSettingType.ValueType", setting.type.value or setting.unknown_type
                 ),
