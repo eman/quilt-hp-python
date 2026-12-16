@@ -196,3 +196,30 @@ async def test_client_does_not_mix_reports_between_systems() -> None:
     other = await client.get_snapshot("sys-2")
     assert first.indoor_units[0].state.ambient_temperature_c == 23.0
     assert other.indoor_units[0].state.ambient_temperature_c == 20.0
+
+
+def test_late_stream_update_does_not_undo_newer_reports() -> None:
+    """A push can land after a fetch that already returned a later report."""
+    later = T0 + timedelta(seconds=300)
+    snapshot = _snapshot([_idu(later, 25.0)], [_dial(later, 25.0)])
+
+    idu = snapshot.apply_indoor_unit(_idu(T0, 20.0, "Renamed", led=128))
+    dial = snapshot.apply_controller(_dial(T0, 20.0, "Renamed"))
+
+    assert (idu.state.updated_at, idu.state.ambient_temperature_c) == (later, 25.0)
+    assert idu.presence is not None
+    assert idu.presence.updated_at == later
+    assert (dial.state_updated_at, dial.ambient_temperature_c) == (later, 25.0)
+    assert dial.screen_brightness == pytest.approx(0.25)
+    # configuration in the update still applies
+    assert (idu.settings.name, idu.controls.led_color_code) == ("Renamed", 128)
+    assert dial.name == "Renamed"
+
+
+def test_stream_update_merges_each_report_by_its_own_timestamp() -> None:
+    later = T0 + timedelta(seconds=60)
+    snapshot = _snapshot([_idu_reports({"state": later})], [])
+    idu = snapshot.apply_indoor_unit(_idu_reports({"presence": later}))
+    assert idu.state.updated_at == later  # kept: the update's was older
+    assert idu.presence is not None
+    assert idu.presence.updated_at == later  # applied: the update's was newer

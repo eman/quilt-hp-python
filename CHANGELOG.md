@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- **A late stream update could undo a newer report.** `apply_indoor_unit()` and `apply_controller()`
+  took an update's telemetry even when the snapshot already held a later report, for example from a
+  fetch that overtook it. Older reports are now ignored; settings and controls in the update still
+  apply.
+
 ## [0.7.0] - 2026-12-16
 
 Healthy indoor units and Dials no longer show as offline for a moment every 5 minutes, and
