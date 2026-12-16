@@ -168,3 +168,32 @@ async def test_refused_topic_is_logged(caplog: pytest.LogCaptureFixture) -> None
     async with _connected_stream(script, 1):
         await asyncio.sleep(0.05)
     assert "refused 1 stream topic(s): permission denied" in caplog.text
+
+
+async def test_server_that_never_answers_exhausts_the_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Even when waiting for the answer takes as long as a healthy connection."""
+    monkeypatch.setattr(streaming, "RPC_TIMEOUT_S", 0.1)
+    monkeypatch.setattr(streaming, "_HEALTHY_CONNECTION_S", 0.1)
+
+    async def script(n: int) -> AsyncIterator[notifier.SubscribeResponse]:
+        await asyncio.sleep(60)
+        yield ANSWER
+
+    handler, server = _Server(script), grpc.aio.server()
+    server.add_generic_rpc_handlers((handler,))
+    port = server.add_insecure_port("127.0.0.1:0")
+    await server.start()
+    errors: list[Exception] = []
+    try:
+        async with grpc.aio.insecure_channel(f"127.0.0.1:{port}") as channel:
+            stream = NotifierStream.create(
+                channel, ["t"], max_reconnects=2, reconnect_delay_s=0.01
+            )
+            stream.on_error(errors.append)
+            await asyncio.wait_for(stream.run_forever(), 5)
+    finally:
+        await server.stop(0)
+    assert stream.stream_state == "error"
+    assert isinstance(errors[0], QuiltStreamError)

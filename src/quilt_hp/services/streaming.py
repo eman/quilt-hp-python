@@ -210,6 +210,7 @@ class NotifierStream:
     _error: Exception | None = field(default=None, init=False)
     _last_event_at: float | None = field(default=None, init=False)
     _stream_state: str = field(default="idle", init=False)
+    _answered_at: float | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         factory = cast(
@@ -589,6 +590,7 @@ class NotifierStream:
                 if not answered:
                     # Opening the call proves nothing: the server answers every subscription.
                     answered = True
+                    self._answered_at = time.monotonic()
                     self._stream_state = "connected"
                     await self._notify_connected()
                 saw_event = False
@@ -624,10 +626,7 @@ class NotifierStream:
         self, responses: AsyncIterator[notifier.SubscribeResponse], *, answered: bool
     ) -> notifier.SubscribeResponse:
         """The next response, or ``_ReconnectError`` if the stream stays silent too long."""
-        if not answered:
-            limit: float | None = RPC_TIMEOUT_S
-        else:
-            limit = STREAM_SILENCE_LIMIT_S if self._topics else None
+        limit = STREAM_SILENCE_LIMIT_S if answered else RPC_TIMEOUT_S
         try:
             async with asyncio.timeout(limit) as timer:
                 return await anext(responses)
@@ -676,13 +675,20 @@ class NotifierStream:
             self._request_queue = asyncio.Queue()
         return False
 
+    def _was_healthy(self) -> bool:
+        """True if the last connection was answered and then stayed up for a while."""
+        return (
+            self._answered_at is not None
+            and time.monotonic() - self._answered_at >= _HEALTHY_CONNECTION_S
+        )
+
     async def _run_stream_with_reconnect(self) -> None:
         """Run the stream with automatic reconnect and exponential back-off."""
         attempt = 0
         delay = self._reconnect_delay_s
 
         while self._running:
-            connected_at = time.monotonic()
+            self._answered_at = None
             try:
                 self._error = None
                 await self._run_one_stream()
@@ -697,7 +703,7 @@ class NotifierStream:
                 # reconnect budget and back-off: max_reconnects bounds
                 # *consecutive* failures, and routine server-side stream
                 # recycling must not permanently escalate the delay.
-                if time.monotonic() - connected_at >= _HEALTHY_CONNECTION_S:
+                if self._was_healthy():
                     attempt = 0
                     delay = self._reconnect_delay_s
                 is_unauth = exc.code() == grpc.StatusCode.UNAUTHENTICATED
@@ -772,7 +778,7 @@ class NotifierStream:
                 # on_error like any other fatal condition.
                 if not self._running:
                     break
-                if time.monotonic() - connected_at >= _HEALTHY_CONNECTION_S:
+                if self._was_healthy():
                     attempt = 0
                     delay = self._reconnect_delay_s
                 if self._max_reconnects >= 0 and attempt >= self._max_reconnects:

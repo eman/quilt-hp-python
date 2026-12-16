@@ -221,6 +221,7 @@ async def test_backoff_and_budget_reset_after_healthy_connection(
         calls += 1
         # Each connection lives 120s (> healthy threshold) before the server
         # recycles it — with per-lifetime counting the old code died here.
+        stream._answered_at = clock["now"]
         clock["now"] += 120.0
         if calls >= 4:
             stream._running = False

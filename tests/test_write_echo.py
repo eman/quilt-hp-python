@@ -104,6 +104,21 @@ async def test_fan_or_louver_change_leaves_the_light_alone(light: int) -> None:
     assert _changed(proto.controls, request.indoor_unit.controls) == {"louver_fixed_position"}
 
 
+async def test_unspecified_fan_mode_is_not_turned_into_auto() -> None:
+    request = await _sent(
+        "UpdateIndoorUnit",
+        hds.IndoorUnit(),
+        lambda s: s.update_indoor_unit(IndoorUnit.from_proto(_empty_controls()), led_brightness=1),
+    )
+    assert request.indoor_unit.controls.fan_speed_mode == 0
+
+
+def _empty_controls() -> hds.IndoorUnit:
+    proto = hds.IndoorUnit()
+    proto.controls.SetInParent()
+    return proto
+
+
 async def test_light_change_overrides_an_explicit_off() -> None:
     proto = hds.IndoorUnit()
     _fill(proto.controls)

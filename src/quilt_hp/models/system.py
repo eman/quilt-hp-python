@@ -450,6 +450,8 @@ class SystemSnapshot:
             for i, entity in enumerate(entities):
                 if entity.id in old and (newer := _newer_parts(kind, old[entity.id], entity)):
                     entities[i] = replace(entity, **newer)
+        if self.locations:
+            self.timezone = self.locations[0].timezone
 
     def apply_space(self, space: Space) -> Space:
         """Enrich and patch a stream-updated Space into the snapshot.

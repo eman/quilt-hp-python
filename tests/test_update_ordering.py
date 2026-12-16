@@ -86,6 +86,7 @@ def _system(n: int, config_at: datetime, report_at: datetime) -> hds.HomeDatasto
     p.schedule_days[0].attributes.name = f"Day {n}"
     p.schedule_weeks[0].days.add(weekday=n)  # type: ignore[arg-type]
     p.locations[0].attributes.name = f"Home {n}"
+    p.locations[0].attributes.tz_identifier = f"Zone/{n}"
     p.software_update_infos[0].attributes.target_version = f"v{n}"
     return p
 
@@ -105,6 +106,7 @@ CONFIG: dict[str, Callable[[SystemSnapshot], Any]] = {
     "preset name": lambda s: s.comfort_settings[0].name[-1],
     "day name": lambda s: s.schedule_days[0].name[-1],
     "week name": lambda s: s.schedule_weeks[0].days[0].weekday,
+    "timezone name": lambda s: s.timezone[-1],  # type: ignore[index]
     "home name": lambda s: s.locations[0].name[-1],
     "update name": lambda s: s.software_update_infos[0].target_version[-1],
     "module led": lambda s: s.quilt_smart_modules[0].led_color_code,

@@ -471,7 +471,8 @@ class HomeDatastoreService:
         c = idu.controls
         if fan_speed is not None:
             fan_mode_val, fan_pct = fan_speed.to_wire()
-        elif c.fan_speed_mode_raw:
+        elif c.fan_speed_mode_raw or c.fan_speed == FanSpeed.AUTO:
+            # Raw, because an unspecified mode (0) also reads as AUTO.
             fan_mode_val, fan_pct = c.fan_speed_mode_raw, c.fan_speed_percent_raw
         else:
             fan_mode_val, fan_pct = c.fan_speed.to_wire()
