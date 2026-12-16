@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -57,6 +58,38 @@ _CONTROLLER_STATE_FIELDS = (
     "power_board_temperature_c",
     "accelerometer_raw",
 )
+
+# Device telemetry that SystemSnapshot.keep_newer_reports carries over as one set.
+_IDU_REPORT_FIELDS = (
+    "state",
+    "hvac_inputs",
+    "conditions",
+    "performance_data",
+    "performance_metrics",
+    "presence",
+    "occupancy",
+    "climate",
+    "test_state",
+)
+_CONTROLLER_REPORT_FIELDS = (
+    "state_updated_at",
+    "raw_thermistor_c",
+    "pcb_temperature_a_c",
+    "pcb_temperature_b_c",
+    "calibrated_ambient_c",
+    *_CONTROLLER_STATE_FIELDS,
+)
+
+
+def _is_newer(previous: datetime | None, current: datetime | None) -> bool:
+    """True if ``previous`` is the later report. No current report means offline: not newer."""
+    return previous is not None and current is not None and previous > current
+
+
+def _with_reports[T: (IndoorUnit, Controller)](current: T, previous: T, names: Sequence[str]) -> T:
+    """``current`` with the named fields from ``previous``, except those it lacks (None)."""
+    values = {name: getattr(previous, name) for name in names}
+    return replace(current, **{k: v for k, v in values.items() if v is not None})
 
 
 @dataclass(slots=True)
@@ -245,6 +278,37 @@ class SystemSnapshot:
         kept = [item for item in items if item.id != entity_id]
         setattr(self, attr, kept)
         return len(kept) != len(items)
+
+    def keep_newer_reports(self, previous: SystemSnapshot) -> None:
+        """Keep device reports from ``previous`` that are newer than this snapshot's.
+
+        Call this on a freshly fetched snapshot before it replaces one that stream updates
+        were merged into. A fetch can overlap a stream update and return the older report,
+        and the next one may be 5 minutes away::
+
+            fresh = await client.get_snapshot()
+            fresh.keep_newer_reports(current)
+            current = fresh
+
+        Pass the snapshot that is current *after* the fetch, so updates that arrived during
+        it count. Only indoor unit and Dial telemetry is carried over, for each device whose
+        previous state timestamp is later. Controls, settings and the set of devices always
+        come from this snapshot, as does a device it reports with no state (offline).
+        """
+        if previous is self:
+            return
+        old_idus = {u.id: u for u in previous.indoor_units}
+        for i, idu in enumerate(self.indoor_units):
+            old = old_idus.get(idu.id)
+            if old is not None and _is_newer(old.state.updated_at, idu.state.updated_at):
+                self.indoor_units[i] = _with_reports(idu, old, _IDU_REPORT_FIELDS)
+        old_dials = {c.id: c for c in previous.controllers}
+        for i, ctrl in enumerate(self.controllers):
+            old_dial = old_dials.get(ctrl.id)
+            if old_dial is not None and _is_newer(
+                old_dial.state_updated_at, ctrl.state_updated_at
+            ):
+                self.controllers[i] = _with_reports(ctrl, old_dial, _CONTROLLER_REPORT_FIELDS)
 
     def apply_space(self, space: Space) -> Space:
         """Enrich and patch a stream-updated Space into the snapshot.

@@ -250,9 +250,13 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
 
     async def _async_update_data(self) -> SystemSnapshot:
         try:
-            return await self._client.get_snapshot()
+            snapshot = await self._client.get_snapshot()
         except Exception as err:
             raise UpdateFailed(f"Error fetching Quilt snapshot: {err}") from err
+        # A poll can overlap a stream push and return an older device report.
+        if self.data is not None:
+            snapshot.keep_newer_reports(self.data)
+        return snapshot
 
     async def async_shutdown(self) -> None:
         if self._stream is not None:

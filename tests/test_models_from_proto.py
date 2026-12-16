@@ -530,9 +530,9 @@ def test_idu_offline_when_state_timestamp_absent() -> None:
 
 
 def test_idu_offline_when_state_timestamp_stale() -> None:
-    """IDU with state updated > 5 min ago is considered offline."""
+    """IDU with state updated > 11 min ago is considered offline."""
     proto = _make_idu_proto()
-    stale_seconds = int(time.time()) - 400  # 6+ minutes ago
+    stale_seconds = int(time.time()) - 700  # 11+ minutes ago
     proto.state.updated_ts = _ns(seconds=stale_seconds)
     idu = IndoorUnit.from_proto(proto)
     assert idu.is_online is False

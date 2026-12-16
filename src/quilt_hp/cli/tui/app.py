@@ -118,6 +118,8 @@ class QuiltApp(App[None]):
 
     def update_snapshot(self, snap: SystemSnapshot) -> None:
         """Adopt a freshly fetched snapshot as the shared source of truth."""
+        if self._snapshot is not None:
+            snap.keep_newer_reports(self._snapshot)
         self._snapshot = snap
 
     def watch_use_f(self, use_f: bool) -> None:

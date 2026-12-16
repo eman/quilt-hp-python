@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Added
+- **`SystemSnapshot.keep_newer_reports(previous)`** — call it on a refetched snapshot before it
+  replaces one kept current by the stream. A fetch that overlaps a stream update can return the
+  older device report, and the next one may be 5 minutes away. The TUI now does this.
+- `quilt_hp.const.DEVICE_ONLINE_WINDOW` — how long a device counts as online after its last report.
+
+### Fixed
+- **Healthy devices were briefly reported offline every 5 minutes.** An idle system reports state
+  every 300 s, with reports up to about 8 s old on arrival, but `IndoorUnit.is_online` and
+  `Controller.is_online` allowed only 5 minutes. They now allow 11, so one missed report is
+  tolerated. This also affects `led_on`, `presence_detected` and `effective_occupancy_state`. A
+  device that stops reporting now takes up to 11 minutes to show as offline.
+
 ## [0.6.1] - 2026-12-14
 
 Bug fixes from a security review of the CLI, TUI and BLE client: `--output json` is valid JSON

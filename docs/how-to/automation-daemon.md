@@ -185,6 +185,8 @@ async def refresh_loop(client: QuiltClient, interval_s: float = 300.0) -> None:
             client.invalidate_snapshot()
             fresh = await client.get_snapshot()
             global _snapshot
+            if _snapshot is not None:
+                fresh.keep_newer_reports(_snapshot)  # don't undo newer stream updates
             _snapshot = fresh
             LOG.info("Periodic snapshot refresh: %d rooms", len(fresh.rooms))
         except Exception:

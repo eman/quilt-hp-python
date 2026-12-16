@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta
 from enum import Enum
 
 
@@ -66,6 +67,12 @@ UNKNOWN_SCHEDULE_SORT_ORDER_SENTINEL: int = 2_147_483_647
 # Source: ComfortSettings.kt — ComfortSettingType.STANDBY default attributes.
 STANDBY_HEAT_SENTINEL_C: float = 8.0
 STANDBY_COOL_SENTINEL_C: float = 40.0
+
+# How long after its last state report an indoor unit or Dial still counts as online.
+# An idle system reports every 300 s (measured live 2026-12), with reports up to ~8 s old on
+# arrival, so a 5-minute limit marks healthy devices offline just before each report. This
+# allows two intervals plus a margin: one missed report is tolerated, two are not.
+DEVICE_ONLINE_WINDOW = timedelta(minutes=11)
 
 # gRPC keepalive settings
 GRPC_CHANNEL_OPTIONS: list[tuple[str, int]] = [

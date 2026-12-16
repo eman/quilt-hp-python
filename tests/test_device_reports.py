@@ -1,0 +1,119 @@
+"""Online window and refetch merging, for devices that report every 300 s."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import time_machine
+
+from quilt_hp._proto import quilt_hds_pb2 as hds
+from quilt_hp.models.controller import Controller
+from quilt_hp.models.indoor_unit import IndoorUnit
+from quilt_hp.models.system import SystemSnapshot
+
+T0 = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
+
+
+def _idu(
+    at: datetime | None, temp: float = 20.0, name: str = "Unit", led: int = 255
+) -> IndoorUnit:
+    proto = hds.IndoorUnit(
+        header=hds.EntityMetadata(object_id="idu-1", system_id="sys-1"),
+        settings=hds.IndoorUnitSettings(name=name),
+        controls=hds.IndoorUnitControls(led_color_code=led, led_color_brightness_percent=1.0),
+        presence=hds.IndoorUnitPresenceState(
+            sensor_0_presence=hds.PRESENCE_DETECTED if temp > 20 else hds.PRESENCE_UNDETECTED
+        ),
+    )
+    if at is not None:
+        proto.state.ambient_temperature_c = temp
+        proto.state.updated_ts.FromDatetime(at)
+    return IndoorUnit.from_proto(proto)
+
+
+def _dial(at: datetime | None, temp: float = 20.0, name: str = "Dial") -> Controller:
+    proto = hds.Controller(
+        header=hds.EntityMetadata(object_id="dial-1", system_id="sys-1"),
+        settings=hds.ControllerSettings(name=name),
+    )
+    if at is not None:
+        proto.state.calculated_ambient_temperature_c = temp
+        proto.state.screen_brightness = temp / 100
+        proto.state.updated_ts.FromDatetime(at)
+    return Controller.from_proto(proto)
+
+
+def _snapshot(idus: list[IndoorUnit], dials: list[Controller]) -> SystemSnapshot:
+    return SystemSnapshot(
+        spaces=[],
+        indoor_units=idus,
+        outdoor_units=[],
+        controllers=dials,
+        quilt_smart_modules=[],
+        comfort_settings=[],
+        schedule_weeks=[],
+        schedule_days=[],
+        remote_sensors=[],
+        controller_remote_sensors=[],
+        software_update_infos=[],
+        locations=[],
+        timezone=None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("age", "online"),
+    [
+        (timedelta(seconds=308), True),  # normal just before the next 300 s report
+        (timedelta(seconds=608), True),  # one report missed
+        (timedelta(minutes=10, seconds=59), True),
+        (timedelta(minutes=11), False),
+    ],
+)
+def test_online_window(age: timedelta, online: bool) -> None:
+    idu, dial = _idu(T0, 21.0), _dial(T0)
+    with time_machine.travel(T0 + age, tick=False):
+        assert idu.is_online is online
+        assert dial.is_online is online
+        assert idu.led_on is online
+        assert idu.presence_detected is (True if online else None)
+
+
+def test_refetch_does_not_undo_newer_stream_reports() -> None:
+    newer = T0 + timedelta(seconds=300)
+    current = _snapshot([_idu(newer, 23.0)], [_dial(newer, 24.0)])
+    fresh = _snapshot([_idu(T0, 20.0, "Renamed", led=128)], [_dial(T0, 20.0, "Renamed")])
+
+    fresh.keep_newer_reports(current)
+
+    idu, dial = fresh.indoor_units[0], fresh.controllers[0]
+    assert (idu.state.updated_at, idu.state.ambient_temperature_c) == (newer, 23.0)
+    assert idu.presence == current.indoor_units[0].presence
+    assert (dial.state_updated_at, dial.ambient_temperature_c) == (newer, 24.0)
+    assert dial.screen_brightness == pytest.approx(0.24)
+    # configuration still comes from the refetched snapshot
+    assert (idu.settings.name, idu.controls.led_color_code) == ("Renamed", 128)
+    assert dial.name == "Renamed"
+
+
+def test_refetch_with_newer_or_equal_reports_is_unchanged() -> None:
+    for previous_at in (T0, T0 - timedelta(seconds=300)):
+        fresh = _snapshot([_idu(T0, 23.0)], [_dial(T0, 23.0)])
+        fresh.keep_newer_reports(_snapshot([_idu(previous_at)], [_dial(previous_at)]))
+        assert fresh.indoor_units[0].state.ambient_temperature_c == 23.0
+        assert fresh.controllers[0].ambient_temperature_c == 23.0
+
+
+def test_refetch_decides_which_devices_exist_and_are_offline() -> None:
+    current = _snapshot([_idu(T0)], [_dial(T0)])
+
+    no_state = _snapshot([_idu(None)], [_dial(None)])
+    no_state.keep_newer_reports(current)
+    assert no_state.indoor_units[0].state.updated_at is None
+    assert no_state.controllers[0].state_updated_at is None
+
+    empty = _snapshot([], [])
+    empty.keep_newer_reports(current)
+    assert empty.indoor_units == []
+    assert empty.controllers == []
