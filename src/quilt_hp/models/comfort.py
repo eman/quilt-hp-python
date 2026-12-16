@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from quilt_hp.const import (
     LOUVER_FIXED_POSITION_SENTINEL,
@@ -11,7 +12,7 @@ from quilt_hp.const import (
     UNSPECIFIED_COOL_SETPOINT_SENTINEL_C,
     UNSPECIFIED_HEAT_SETPOINT_SENTINEL_C,
 )
-from quilt_hp.models._helpers import enum_or, unknown_value
+from quilt_hp.models._helpers import enum_or, header_updated_at, unknown_value
 from quilt_hp.models.enums import (
     ComfortSettingType,
     FanSpeed,
@@ -45,6 +46,8 @@ class ComfortSetting:
     fan_speed_percent_raw: float = 0.0
     unknown_type: int = 0  # wire value of type if not known here, else 0
     unknown_hvac_mode: int = 0  # wire value of hvac_mode if not known here, else 0
+    unknown_louver_mode: int = 0  # wire value of louver_mode if not known here, else 0
+    updated_at: datetime | None = None
 
     @property
     def has_standby_sentinel_setpoints(self) -> bool:
@@ -92,6 +95,8 @@ class ComfortSetting:
             fan_speed=FanSpeed.from_wire(a.fan_speed_mode, a.fan_speed_percent),
             unknown_type=unknown_value(ComfortSettingType, a.type),
             unknown_hvac_mode=unknown_value(HVACMode, a.hvac_mode),
+            unknown_louver_mode=unknown_value(LouverMode, a.louver_mode),
+            updated_at=header_updated_at(proto),
             fan_speed_mode_raw=a.fan_speed_mode,
             fan_speed_percent_raw=a.fan_speed_percent,
             louver_mode=enum_or(LouverMode, a.louver_mode, LouverMode.UNSPECIFIED)

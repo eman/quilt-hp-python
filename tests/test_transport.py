@@ -21,7 +21,7 @@ def test_grpc_host_staging() -> None:
 
 def test_app_version() -> None:
     """App version constant is set."""
-    assert APP_VERSION == "1.0.26"
+    assert APP_VERSION == "1.0.35"
 
 
 class _Provider:

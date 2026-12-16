@@ -82,6 +82,11 @@ def written_at(proto: object, part: str) -> datetime | None:
     """``header.updated_ts`` if the message carries ``part`` (controls or settings), else None."""
     if not proto_has_field(proto, part):
         return None
+    return header_updated_at(proto)
+
+
+def header_updated_at(proto: object) -> datetime | None:
+    """``header.updated_ts``: when the server last stored this object."""
     return timestamp_or_none(getattr(getattr(proto, "header", None), "updated_ts", None))
 
 

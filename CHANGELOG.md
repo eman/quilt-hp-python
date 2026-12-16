@@ -6,12 +6,22 @@
 - **A refetch or late stream update no longer undoes a newer change.** `get_snapshot()`,
   `keep_newer_reports()` and the `apply_*` methods already kept newer indoor unit and Dial
   telemetry. They now do the same for controls and settings (so a setpoint doesn't jump back),
-  room temperature and occupancy, outdoor unit data, Smart Module sensors and remote sensors.
+  room temperature and occupancy, outdoor unit data, Smart Module sensors, remote sensors,
+  Wi-Fi and mesh details, software updates, comfort presets, schedules and locations.
   Controls and settings are ordered by the new `controls_written_at` and `settings_written_at`,
   which the server sets, and controls then by `controls_updated_at`, because automatic changes may
   not advance the first. Timestamps now keep microseconds instead of whole seconds.
-- **The stream reconnects when the server closes it without an error.** It used to stop without
-  calling `on_error`. It now uses the normal back-off and `max_reconnects`.
+- **Changing one setting no longer resets others.** A write replaces a whole block of settings, and
+  the library left some of its fields out. Changing the fan speed or louver dropped the light's
+  explicit on/off state, editing a comfort preset dropped its louver setting, and other writes
+  dropped the boost mode, room description, controller type, outdoor unit port, and the fan and
+  louver settings of schedule events. They are now sent back unchanged.
+- **The stream recovers from more failures.** It now reconnects when the server closes it without an
+  error (it used to stop without calling `on_error`), asks for a reconnect, doesn't answer the
+  subscription within 30 seconds, or stays silent for 11 minutes
+  (`const.STREAM_SILENCE_LIMIT_S`). Topics that the server refuses are logged as a warning.
+- **`is_connected` and `on_connected` now wait for the server's answer.** They used to report a
+  connection as soon as the call was opened. `stream_state` is `"connecting"` until then.
 - **A value this version doesn't know no longer breaks parsing.** A new mode or state number from
   the server raised `ValueError`, which failed the whole `get_snapshot()` and lost stream updates.
   It now reads as `UNSPECIFIED`. Where the library writes the setting back (for example changing
@@ -26,6 +36,12 @@
 - **A partial stream update no longer resets mesh details.** Visible and expected device counts,
   reason and last session change on `Controller` and `QuiltSmartModule` went to 0 when an update
   left them out. They are `None` when never reported.
+- A Dial update without Wi-Fi details no longer clears `wifi_bssid`, and a Smart Module's LED colour
+  can change to 0.
+
+### Changed
+- Requests now identify as app 1.0.35, the version the protos were last synced from, instead of
+  1.0.26.
 
 ## [0.7.2] - 2026-12-16
 

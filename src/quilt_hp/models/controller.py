@@ -123,6 +123,7 @@ class Controller:
     """``ControllerHardware.production_ts``."""
     created_at: datetime | None = None
     """When this Dial was added to the system."""
+    local_comms_updated_at: datetime | None = None
     controls_written_at: datetime | None = None
     """``header.updated_ts`` of the last update with controls. The server sets it when controls
     or settings are written; automatic changes, such as auto-away, may not advance it."""
@@ -303,6 +304,7 @@ class Controller:
                 LocalCommsHealthReason.UNSPECIFIED,
             ),
             local_comms_last_session_change=local_comms_last_session_change(lc),
+            local_comms_updated_at=timestamp_or_none(getattr(lc, "updated_ts", None)),
             **_display_fields(st),
         )
 

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from quilt_hp.const import EMPTY_COMFORT_SETTING_ID_SENTINEL, UNKNOWN_SCHEDULE_SORT_ORDER_SENTINEL
-from quilt_hp.models._helpers import enum_or, unknown_value
+from quilt_hp.models._helpers import enum_or, header_updated_at, unknown_value
 from quilt_hp.models.enums import HVACMode
 
 _WEEKDAY_NAMES = {
@@ -31,6 +32,12 @@ class ScheduleEvent:
     cooling_setpoint_c: float
     precondition: bool
     unknown_hvac_mode: int = 0  # wire value of hvac_mode if not known here, else 0
+    # Wire values, kept so that writing an event back doesn't reset them.
+    fan_speed_mode_raw: int = 0
+    fan_speed_percent_raw: float = 0.0
+    louver_mode_raw: int = 0
+    louver_fixed_position: float = 0.0
+    schedule_execution_raw: int = 0
 
     @property
     def start_time(self) -> str:
@@ -56,6 +63,7 @@ class ScheduleDay:
     name: str
     space_id: str
     events: list[ScheduleEvent]
+    updated_at: datetime | None = None
 
     @classmethod
     def from_proto(cls, proto: object) -> ScheduleDay:
@@ -69,6 +77,11 @@ class ScheduleDay:
                 cooling_setpoint_c=ev.cooling_temperature_setpoint_c,
                 precondition=ev.precondition,
                 unknown_hvac_mode=unknown_value(HVACMode, ev.hvac_mode),
+                fan_speed_mode_raw=getattr(ev, "fan_speed_mode", 0),
+                fan_speed_percent_raw=getattr(ev, "fan_speed_percent", 0.0),
+                louver_mode_raw=getattr(ev, "louver_mode", 0),
+                louver_fixed_position=getattr(ev, "louver_fixed_position", 0.0),
+                schedule_execution_raw=getattr(ev, "schedule_execution", 0),
             )
             for ev in sorted(proto.events, key=lambda e: e.start_s)  # type: ignore[attr-defined]
         ]
@@ -77,6 +90,7 @@ class ScheduleDay:
             name=proto.attributes.name,  # type: ignore[attr-defined]
             space_id=proto.relationships.space_id,  # type: ignore[attr-defined]
             events=events,
+            updated_at=header_updated_at(proto),
         )
 
 
@@ -108,6 +122,7 @@ class ScheduleWeek:
     id: str
     space_id: str
     days: list[ScheduleWeekDay]
+    updated_at: datetime | None = None
 
     @classmethod
     def from_proto(cls, proto: object) -> ScheduleWeek:
@@ -120,4 +135,5 @@ class ScheduleWeek:
             id=proto.header.object_id,  # type: ignore[attr-defined]
             space_id=proto.relationships.space_id,  # type: ignore[attr-defined]
             days=days,
+            updated_at=header_updated_at(proto),
         )
