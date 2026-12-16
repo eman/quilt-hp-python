@@ -453,6 +453,7 @@ class SystemSnapshot:
                     idu.controls.fan_speed_mode_raw == 0
                     and idu.controls.louver_mode == LouverMode.UNSPECIFIED
                     and not idu.controls.unknown_louver_mode
+                    and not idu.controls.unknown_led_animation
                     and idu.controls.led_color_code == 0
                     and idu.controls.led_state == LightState.UNSPECIFIED
                     and idu.controls.led_brightness == 0.0
@@ -505,8 +506,9 @@ class SystemSnapshot:
             if u.id == odu.id:
                 updates: dict[str, Any] = {}
                 # Preserve hvac_state when stream diff has a default-zero state
-                if odu.hvac_state == HVACState.UNSPECIFIED and u.hvac_state:
+                if odu.hvac_state == HVACState.UNSPECIFIED and not odu.unknown_hvac_state:
                     updates["hvac_state"] = u.hvac_state
+                    updates["unknown_hvac_state"] = u.unknown_hvac_state
                 # Preserve identity/link fields absent from a sparse diff
                 if not odu.space_id and u.space_id:
                     updates["space_id"] = u.space_id
@@ -593,9 +595,10 @@ class SystemSnapshot:
                         updates[name] = getattr(c, name)
                 if (
                     ctrl.remote_sensor_mode == RemoteSensorControlMode.UNSPECIFIED
-                    and c.remote_sensor_mode != RemoteSensorControlMode.UNSPECIFIED
+                    and not ctrl.unknown_remote_sensor_mode
                 ):
                     updates["remote_sensor_mode"] = c.remote_sensor_mode
+                    updates["unknown_remote_sensor_mode"] = c.unknown_remote_sensor_mode
                 if ctrl.local_comms_visible_devices is None:
                     # local_comms_health absent from the diff: keep the whole report
                     for name in _LOCAL_COMMS_FIELDS:
@@ -678,9 +681,10 @@ class SystemSnapshot:
                 # controls absent: control_mode defaults to UNSPECIFIED.
                 if (
                     rs.control_mode == RemoteSensorControlMode.UNSPECIFIED
-                    and r.control_mode != RemoteSensorControlMode.UNSPECIFIED
+                    and not rs.unknown_control_mode
                 ):
                     updates["control_mode"] = r.control_mode
+                    updates["unknown_control_mode"] = r.unknown_control_mode
                 # state absent: all sensor readings become None
                 if rs.ambient_temperature_c is None and r.ambient_temperature_c is not None:
                     updates["ambient_temperature_c"] = r.ambient_temperature_c
@@ -717,9 +721,10 @@ class SystemSnapshot:
                     updates["mac"] = r.mac
                 if (
                     crs.control_mode == RemoteSensorControlMode.UNSPECIFIED
-                    and r.control_mode != RemoteSensorControlMode.UNSPECIFIED
+                    and not crs.unknown_control_mode
                 ):
                     updates["control_mode"] = r.control_mode
+                    updates["unknown_control_mode"] = r.unknown_control_mode
                 if crs.ambient_temperature_c is None and r.ambient_temperature_c is not None:
                     updates["ambient_temperature_c"] = r.ambient_temperature_c
                 if crs.humidity_percent is None and r.humidity_percent is not None:

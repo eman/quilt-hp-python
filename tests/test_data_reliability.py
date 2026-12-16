@@ -20,8 +20,10 @@ from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import HVACMode, HVACState, LocalCommsHealthStatus
 from quilt_hp.models.indoor_unit import IndoorUnit
+from quilt_hp.models.outdoor_unit import OutdoorUnit
 from quilt_hp.models.qsm import QuiltSmartModule
 from quilt_hp.models.schedule import ScheduleDay
+from quilt_hp.models.sensor import ControllerRemoteSensor, RemoteSensor
 from quilt_hp.models.space import Space
 from quilt_hp.models.system import SystemSnapshot
 from quilt_hp.services.hds import HomeDatastoreService
@@ -130,6 +132,71 @@ def test_stream_change_to_an_unknown_mode_is_not_taken_for_absent_controls() -> 
     # An update without controls then keeps the unknown mode.
     merged = snapshot.apply_space(Space.from_proto(hds.Space(header=_header())))
     assert merged.controls.unknown_hvac_mode == UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("model", "proto_cls", "apply", "block", "wire", "attr"),
+    [
+        (
+            Controller,
+            hds.Controller,
+            "apply_controller",
+            "controls",
+            "remote_sensor_control_mode",
+            "remote_sensor_mode",
+        ),
+        (
+            RemoteSensor,
+            hds.RemoteSensor,
+            "apply_remote_sensor",
+            "controls",
+            "control_mode",
+            "control_mode",
+        ),
+        (
+            ControllerRemoteSensor,
+            hds.ControllerRemoteSensor,
+            "apply_controller_remote_sensor",
+            "controls",
+            "control_mode",
+            "control_mode",
+        ),
+        (
+            OutdoorUnit,
+            hds.OutdoorUnit,
+            "apply_outdoor_unit",
+            "state",
+            "hvac_state",
+            "hvac_state",
+        ),
+    ],
+)
+def test_stream_change_to_an_unknown_value_replaces_the_known_one(
+    model: Any, proto_cls: Any, apply: str, block: str, wire: str, attr: str
+) -> None:
+    merge = getattr(_empty_snapshot(), apply)
+
+    def update(value: int | None) -> Any:
+        proto = proto_cls(header=_header())
+        if value is not None:
+            setattr(getattr(proto, block), wire, value)
+        return merge(model.from_proto(proto))
+
+    assert getattr(update(1), attr) == 1
+    assert getattr(update(None), attr) == 1  # absent: kept
+    for value in (UNKNOWN, None):  # unknown: taken, then kept when absent
+        merged = update(value)
+        assert getattr(merged, attr) == 0
+        assert getattr(merged, f"unknown_{attr}") == UNKNOWN
+
+
+def test_stream_change_to_only_an_unknown_led_animation_is_kept() -> None:
+    snapshot = _empty_snapshot()
+    for value in (1, UNKNOWN):
+        proto = hds.IndoorUnit(header=_header())
+        proto.controls.led_animation = value  # type: ignore[assignment]
+        merged = snapshot.apply_indoor_unit(IndoorUnit.from_proto(proto))
+    assert merged.controls.unknown_led_animation == UNKNOWN
 
 
 # ─── Request deadline ────────────────────────────────────────────────────────

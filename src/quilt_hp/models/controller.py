@@ -16,6 +16,7 @@ from quilt_hp.models._helpers import (
     present_submsg,
     reported_recently,
     timestamp_or_none,
+    unknown_value,
 )
 from quilt_hp.models.enums import (
     ControllerOrientation,
@@ -120,6 +121,9 @@ class Controller:
     """``ControllerHardware.production_ts``."""
     created_at: datetime | None = None
     """When this Dial was added to the system."""
+    unknown_remote_sensor_mode: int = (
+        0  # wire value of remote_sensor_mode if not known here, else 0
+    )
     state_empty: bool = False
     """The server sent a ``state`` with nothing in it: the Dial is offline and has no readings."""
 
@@ -269,6 +273,11 @@ class Controller:
             firmware_version=fw_ver,
             state_updated_at=updated_at,
             state_empty=state_empty,
+            unknown_remote_sensor_mode=(
+                unknown_value(RemoteSensorControlMode, controls.remote_sensor_control_mode)
+                if controls is not None
+                else 0
+            ),
             local_comms_health=enum_or(
                 LocalCommsHealthStatus,
                 getattr(lc, "status", 0),
