@@ -101,4 +101,6 @@ NAT devices and load balancers silently drop idle TCP connections after a timeou
 
 Sending a keepalive ping every 30 seconds prevents the NAT entry from timing out. `keepalive_permit_without_calls = 1` is necessary because gRPC does not send keepalives by default when no calls are in flight. The notification stream is always in flight from the client's perspective, even when it is not sending messages. Setting `http2.max_pings_without_data = 0` removes the gRPC default cap that would otherwise stop sending pings after a few unanswered attempts.
 
+Keepalive can't help when the connection is healthy but the server never answers a request, so each request also has a 30-second limit (`const.RPC_TIMEOUT_S`), after which it raises `QuiltConnectionError`. A write that times out may still have been applied: fetch the current state before repeating it. The limit doesn't apply to the notification stream, which is meant to stay open.
+
 These settings are defined in `const.py` as `GRPC_CHANNEL_OPTIONS` and are applied to every channel created by `create_channel()` in `transport.py`.

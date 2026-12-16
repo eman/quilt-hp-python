@@ -14,6 +14,19 @@ def enum_or[E: IntEnum](cls: type[E], value: int, default: E) -> E:
         return default
 
 
+def unknown_value(cls: type[IntEnum], value: int) -> int:
+    """``value`` if this library version doesn't know it, else 0.
+
+    Kept beside an enum that is written back to the server: ``enum_or`` reads an unknown value
+    as UNSPECIFIED, and writing that would erase the real setting.
+    """
+    try:
+        cls(value)
+    except ValueError:
+        return value or 0
+    return 0
+
+
 def local_comms_last_session_change(local_comms_status: object) -> datetime | None:
     """Return ``LocalCommsStatus.last_session_change_ts`` as an aware datetime.
 

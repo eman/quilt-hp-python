@@ -16,6 +16,7 @@ from quilt_hp.models._helpers import (
     present_submsg,
     reported_recently,
     timestamp_or_none,
+    unknown_value,
 )
 from quilt_hp.models.enums import (
     AmbientTemperatureSource,
@@ -51,6 +52,8 @@ class IndoorUnitControls:
     # from_wire(1, 0.0) both return FanSpeed.AUTO.
     fan_speed_mode_raw: int = 0
     fan_speed_percent_raw: float = 0.0
+    unknown_louver_mode: int = 0  # wire value of louver_mode if not known here, else 0
+    unknown_led_animation: int = 0  # wire value of led_animation if not known here, else 0
 
     @property
     def light_on(self) -> bool:
@@ -476,8 +479,8 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
         perf_data = IndoorUnitPerformanceData(
             measurement_interval_s=pd.measurement_interval_s,
             energy_measurement_j=pd.energy_measurement_j,
-            hvac_mode=HVACMode(pd.hvac_mode),
-            hvac_state=HVACState(pd.hvac_state),
+            hvac_mode=enum_or(HVACMode, pd.hvac_mode, HVACMode.UNSPECIFIED),
+            hvac_state=enum_or(HVACState, pd.hvac_state, HVACState.UNSPECIFIED),
             actual_fan_speed_rpm=pd.actual_fan_speed_rpm,
             outlet_temperature_c=pd.outlet_temperature_c,
             inlet_temperature_c=pd.inlet_temperature_c,
@@ -497,8 +500,8 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             coefficient_of_performance=pm.coefficient_of_performance,
             hvac_power_w=pm.hvac_power_w,
             led_power_w=pm.led_power_w,
-            hvac_mode=HVACMode(pm.hvac_mode),
-            hvac_state=HVACState(pm.hvac_state),
+            hvac_mode=enum_or(HVACMode, pm.hvac_mode, HVACMode.UNSPECIFIED),
+            hvac_state=enum_or(HVACState, pm.hvac_state, HVACState.UNSPECIFIED),
             measurement_duration_s=pm.measurement_duration_s,
             energy_total_j=pm.energy_total_j,
             hvac_energy_j=pm.hvac_energy_j,
@@ -519,9 +522,11 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
                 AmbientTemperatureSource.UNSPECIFIED,
             ),
             temperature_setpoint_c=hi.temperature_setpoint_c,
-            hvac_mode=HVACMode(hi.hvac_mode),
-            hvac_state=HVACState(hi.hvac_state),
-            hvac_controller_type=HvacControllerType(hi.hvac_controller_type),
+            hvac_mode=enum_or(HVACMode, hi.hvac_mode, HVACMode.UNSPECIFIED),
+            hvac_state=enum_or(HVACState, hi.hvac_state, HVACState.UNSPECIFIED),
+            hvac_controller_type=enum_or(
+                HvacControllerType, hi.hvac_controller_type, HvacControllerType.UNSPECIFIED
+            ),
             updated_at=timestamp_or_none(getattr(hi, "updated_ts", None)),
         )
 
@@ -530,7 +535,11 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
     if cmd is not None:
         cmd = cast("Any", cmd)
         commands = IndoorUnitCommands(
-            fallback_control_command=FallbackControlCommand(cmd.fallback_control_command),
+            fallback_control_command=enum_or(
+                FallbackControlCommand,
+                cmd.fallback_control_command,
+                FallbackControlCommand.UNSPECIFIED,
+            ),
         )
 
     conditions = None
@@ -558,8 +567,8 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
     if pres is not None:
         pres = cast("Any", pres)
         presence_state = IndoorUnitPresence(
-            sensor0_presence=Presence(pres.sensor_0_presence),
-            sensor1_presence=Presence(pres.sensor_1_presence),
+            sensor0_presence=enum_or(Presence, pres.sensor_0_presence, Presence.UNSPECIFIED),
+            sensor1_presence=enum_or(Presence, pres.sensor_1_presence, Presence.UNSPECIFIED),
             updated_at=timestamp_or_none(getattr(pres, "updated_ts", None)),
         )
 
@@ -602,14 +611,18 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             fan_speed=FanSpeed.from_wire(c.fan_speed_mode, c.fan_speed_percent),
             fan_speed_mode_raw=c.fan_speed_mode,
             fan_speed_percent_raw=c.fan_speed_percent,
+            unknown_louver_mode=unknown_value(LouverMode, c.louver_mode),
+            unknown_led_animation=unknown_value(LedAnimation, c.led_animation),
             louver_mode=(
-                LouverMode(c.louver_mode) if c.louver_mode is not None else LouverMode.UNSPECIFIED
+                enum_or(LouverMode, c.louver_mode, LouverMode.UNSPECIFIED)
+                if c.louver_mode is not None
+                else LouverMode.UNSPECIFIED
             ),
             louver_fixed_position=c.louver_fixed_position,
             led_color_code=c.led_color_code,
             led_brightness=c.led_color_brightness_percent,
-            led_animation=LedAnimation(c.led_animation),
-            led_state=LightState(c.led_state),
+            led_animation=enum_or(LedAnimation, c.led_animation, LedAnimation.UNSPECIFIED),
+            led_state=enum_or(LightState, c.led_state, LightState.UNSPECIFIED),
         )
     else:
         # All-sentinel controls: apply_indoor_unit detects and preserves.
@@ -626,8 +639,8 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
     if s is not None:
         s = cast("Any", s)
         state = IndoorUnitState(
-            hvac_mode=HVACMode(s.hvac_mode),
-            hvac_state=HVACState(s.hvac_state),
+            hvac_mode=enum_or(HVACMode, s.hvac_mode, HVACMode.UNSPECIFIED),
+            hvac_state=enum_or(HVACState, s.hvac_state, HVACState.UNSPECIFIED),
             ambient_temperature_c=s.ambient_temperature_c,
             ambient_humidity_percent=s.ambient_humidity_percent,
             fan_speed_rpm=s.fan_speed_rpm,

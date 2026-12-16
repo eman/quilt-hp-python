@@ -61,7 +61,7 @@ def _to_wire_schedule_event(event: ScheduleEvent | hds.ScheduleEvent) -> hds.Sch
     return hds.ScheduleEvent(
         start_s=event.start_s,
         comfort_setting_id=event.comfort_setting_id,
-        hvac_mode=cast("hds.HVACMode.ValueType", event.hvac_mode),
+        hvac_mode=cast("hds.HVACMode.ValueType", event.hvac_mode or event.unknown_hvac_mode),
         heating_temperature_setpoint_c=event.heating_setpoint_c,
         cooling_temperature_setpoint_c=event.cooling_setpoint_c,
         precondition=event.precondition,
@@ -289,7 +289,7 @@ class HomeDatastoreService:
         """
         c = snapshot_space.controls
         mode_enum = mode if mode is not None else c.hvac_mode
-        mode_val = mode_enum.value
+        mode_val = mode_enum.value or c.unknown_hvac_mode
         heat = heat_setpoint_c if heat_setpoint_c is not None else c.heating_setpoint_c
         cool = cool_setpoint_c if cool_setpoint_c is not None else c.cooling_setpoint_c
 
@@ -365,8 +365,14 @@ class HomeDatastoreService:
                     if unoccupied_timeout_s is not None
                     else s.unoccupied_timeout_s
                 ),
-                occupancy=cast("hds.OccupancyMode.ValueType", s.occupancy_mode.value),
-                safety_heating=cast("hds.SafetyHeatingMode.ValueType", s.safety_heating.value),
+                occupancy=cast(
+                    "hds.OccupancyMode.ValueType",
+                    s.occupancy_mode.value or s.unknown_occupancy_mode,
+                ),
+                safety_heating=cast(
+                    "hds.SafetyHeatingMode.ValueType",
+                    s.safety_heating.value or s.unknown_safety_heating,
+                ),
                 updated_ts=_now_ts(),
             ),
         )
@@ -460,7 +466,9 @@ class HomeDatastoreService:
                 fan_speed_percent=fan_pct,
                 louver_mode=cast(
                     "hds.IndoorUnitLouverMode.ValueType",
-                    louver_mode.value if louver_mode is not None else c.louver_mode.value,
+                    louver_mode.value
+                    if louver_mode is not None
+                    else c.louver_mode.value or c.unknown_louver_mode,
                 ),
                 louver_fixed_position=(
                     louver_position if louver_position is not None else c.louver_fixed_position
@@ -471,7 +479,9 @@ class HomeDatastoreService:
                 ),
                 led_animation=cast(
                     "hds.LightAnimation.ValueType",
-                    led_animation if led_animation is not None else c.led_animation,
+                    led_animation
+                    if led_animation is not None
+                    else c.led_animation or c.unknown_led_animation,
                 ),
             ),
         )
@@ -570,11 +580,15 @@ class HomeDatastoreService:
                 ),
                 hvac_mode=cast(
                     "hds.HVACMode.ValueType",
-                    hvac_mode.value if hvac_mode is not None else setting.hvac_mode.value,
+                    hvac_mode.value
+                    if hvac_mode is not None
+                    else setting.hvac_mode.value or setting.unknown_hvac_mode,
                 ),
                 fan_speed_mode=cast("hds.FanSpeedMode.ValueType", fan_mode_val),
                 fan_speed_percent=fan_pct,
-                type=cast("hds.ComfortSettingType.ValueType", setting.type.value),
+                type=cast(
+                    "hds.ComfortSettingType.ValueType", setting.type.value or setting.unknown_type
+                ),
             ),
         )
         logger.debug(

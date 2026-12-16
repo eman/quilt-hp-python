@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NamedTuple, cast
 
-from quilt_hp.models._helpers import present_submsg, timestamp_or_none
+from quilt_hp.models._helpers import enum_or, present_submsg, timestamp_or_none
 from quilt_hp.models.enums import RemoteSensorControlMode
 
 
@@ -51,7 +51,9 @@ def _parse_control_mode(proto: object) -> RemoteSensorControlMode:
     controls = cast("Any", present_submsg(proto, "controls"))
     if controls is None:
         return RemoteSensorControlMode.UNSPECIFIED
-    return RemoteSensorControlMode(controls.control_mode)
+    return enum_or(
+        RemoteSensorControlMode, controls.control_mode, RemoteSensorControlMode.UNSPECIFIED
+    )
 
 
 def _parse_mac(proto: object) -> str | None:

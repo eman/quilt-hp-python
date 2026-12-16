@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
+from google.protobuf.message import Message
+
 from quilt_hp.models._helpers import (
     enum_or,
     local_comms_last_session_change,
@@ -118,6 +120,8 @@ class Controller:
     """``ControllerHardware.production_ts``."""
     created_at: datetime | None = None
     """When this Dial was added to the system."""
+    state_empty: bool = False
+    """The server sent a ``state`` with nothing in it: the Dial is offline and has no readings."""
 
     @property
     def ambient_temperature_c(self) -> float | None:
@@ -168,8 +172,8 @@ class Controller:
         Uses ``ControllerState.updated_ts`` (proto field 15), as the app does
         (``Controller.isOnline``). The app allows 5 minutes, but an idle system reports only
         every 5 minutes, so this allows 11. An offline Dial's timestamp stops advancing. A
-        Dial with no state timestamp at all is offline: the server sends an offline Dial with
-        an empty ``state``. (A sparse stream diff without ``state`` keeps the previous timestamp
+        Dial with no state timestamp at all is offline: the server sends an offline Dial
+        with no ``state``, or an empty one. (A sparse stream diff without ``state`` keeps the previous timestamp
         through ``SystemSnapshot.apply_controller``.)
         """
         return reported_recently(self.state_updated_at)
@@ -184,6 +188,10 @@ class Controller:
         """
         p = cast("Any", proto)
         st = cast("Any", present_submsg(proto, "state"))
+        state_empty = isinstance(st, Message) and st.ByteSize() == 0
+        if state_empty:
+            st = None  # offline: its zeros are not readings
+        lc = present_submsg(proto, "local_comms_health")
         updated_at = timestamp_or_none(getattr(st, "updated_ts", None)) if st is not None else None
 
         w = cast("Any", present_submsg(proto, "hosted_wifi_state"))
@@ -242,7 +250,11 @@ class Controller:
             ap_wifi=_wifi(present_submsg(proto, "ap_wifi_state")),
             p2p_wifi=_wifi(present_submsg(proto, "p2p_wifi_state")),
             remote_sensor_mode=(
-                RemoteSensorControlMode(controls.remote_sensor_control_mode)
+                enum_or(
+                    RemoteSensorControlMode,
+                    controls.remote_sensor_control_mode,
+                    RemoteSensorControlMode.UNSPECIFIED,
+                )
                 if controls is not None
                 else RemoteSensorControlMode.UNSPECIFIED
             ),
@@ -256,21 +268,20 @@ class Controller:
             model_sku=model_sku,
             firmware_version=fw_ver,
             state_updated_at=updated_at,
-            local_comms_health=LocalCommsHealthStatus(
-                getattr(getattr(p, "local_comms_health", None), "status", 0)
+            state_empty=state_empty,
+            local_comms_health=enum_or(
+                LocalCommsHealthStatus,
+                getattr(lc, "status", 0),
+                LocalCommsHealthStatus.UNSPECIFIED,
             ),
-            local_comms_visible_devices=getattr(
-                getattr(p, "local_comms_health", None), "visible_devices_count", None
+            local_comms_visible_devices=getattr(lc, "visible_devices_count", None),
+            local_comms_expected_devices=getattr(lc, "expected_devices_count", None),
+            local_comms_reason=enum_or(
+                LocalCommsHealthReason,
+                getattr(lc, "reason", 0),
+                LocalCommsHealthReason.UNSPECIFIED,
             ),
-            local_comms_expected_devices=getattr(
-                getattr(p, "local_comms_health", None), "expected_devices_count", None
-            ),
-            local_comms_reason=LocalCommsHealthReason(
-                getattr(getattr(p, "local_comms_health", None), "reason", 0)
-            ),
-            local_comms_last_session_change=local_comms_last_session_change(
-                getattr(p, "local_comms_health", None)
-            ),
+            local_comms_last_session_change=local_comms_last_session_change(lc),
             **_display_fields(st),
         )
 

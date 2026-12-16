@@ -2,6 +2,10 @@
 
 This page documents the lower-level service classes and all model dataclasses. Most application code interacts with `QuiltClient` directly; this page is the reference for code that needs to work with the raw service objects or inspect model fields in detail.
 
+A mode, state or other enum value that this version doesn't know reads as `UNSPECIFIED`. For settings
+the library writes back, the original number is kept in a field named `unknown_` plus the setting's name
+(for example `SpaceControls.unknown_hvac_mode`, normally 0), and is sent unless you choose a new value.
+
 ---
 
 ## Service classes
@@ -535,6 +539,7 @@ class Controller:
     hosted_wifi: WifiInfo | None  # the home-network link in full; wifi_* are its common parts
     manufactured_at: datetime | None
     created_at: datetime | None
+    state_empty: bool                        # the server sent an empty state: the Dial is offline
 ```
 
 Useful properties: `ambient_temperature_c` (→ `calibrated_ambient_c`, `None`
