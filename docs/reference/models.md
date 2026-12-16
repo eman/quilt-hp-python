@@ -200,7 +200,8 @@ each of an indoor unit's reports
 snapshot. If updates arrive between `get_snapshot()` returning and you
 replacing your current snapshot, call `fresh.keep_newer_reports(current)` just before the swap.
 Device reports are compared by their own timestamps, and controls and settings by
-`config_updated_at`, which the server sets, then by `controls_updated_at`.
+`controls_written_at` and `settings_written_at`, which the server sets, then controls by
+`controls_updated_at`.
 
 ---
 
@@ -315,7 +316,8 @@ class IndoorUnit:
     smart_module_serial_number: str | None  # its built-in Smart Module's serial (QS1-…)
     manufactured_at: datetime | None
     created_at: datetime | None  # when the unit was added to the system
-    config_updated_at: datetime | None       # server date of the last written controls/settings change
+    controls_written_at: datetime | None     # server date of the last update with controls
+    settings_written_at: datetime | None     # server date of the last update with settings
     controls_updated_at: datetime | None     # date of the last controls change, by its author's clock
 ```
 
@@ -546,7 +548,8 @@ class Controller:
     manufactured_at: datetime | None
     created_at: datetime | None
     state_empty: bool                        # the server sent an empty state: the Dial is offline
-    config_updated_at: datetime | None       # server date of the last written controls/settings change
+    controls_written_at: datetime | None     # server date of the last update with controls
+    settings_written_at: datetime | None     # server date of the last update with settings
     controls_updated_at: datetime | None     # date of the last controls change, by its author's clock
 ```
 

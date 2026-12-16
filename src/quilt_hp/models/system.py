@@ -94,16 +94,15 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("state.updated_at", ("state",)),
         ("occupancy.updated_at", ("occupancy",)),
         (
-            "config_updated_at",
+            "controls_written_at",
             (
-                "config_updated_at",
+                "controls_written_at",
                 "controls_updated_at",
                 "controls",
                 "active_comfort_setting_type",
-                "settings",
-                "name",
             ),
         ),
+        ("settings_written_at", ("settings_written_at", "settings", "name")),
     ),
     "indoor_units": (
         # Reported independently: presence, for example, can be hours older or newer than state.
@@ -121,10 +120,8 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "test_state",
             )
         ),
-        (
-            "config_updated_at",
-            ("config_updated_at", "controls_updated_at", "controls", "settings"),
-        ),
+        ("controls_written_at", ("controls_written_at", "controls_updated_at", "controls")),
+        ("settings_written_at", ("settings_written_at", "settings")),
     ),
     "outdoor_units": (
         ("state_updated_at", ("state_updated_at", "hvac_state", "unknown_hvac_state")),
@@ -133,20 +130,19 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "controllers": (
         ("state_updated_at", _CONTROLLER_REPORT_FIELDS),
         (
-            "config_updated_at",
+            "controls_written_at",
             (
-                "config_updated_at",
+                "controls_written_at",
                 "controls_updated_at",
-                "name",
-                "description",
                 "remote_sensor_mode",
                 "unknown_remote_sensor_mode",
             ),
         ),
+        ("settings_written_at", ("settings_written_at", "name", "description")),
     ),
     "quilt_smart_modules": (
         ("sensors.updated_at", ("sensors",)),
-        ("config_updated_at", ("config_updated_at", "controls_updated_at", "led_color_code")),
+        ("controls_written_at", ("controls_written_at", "controls_updated_at", "led_color_code")),
     ),
     "remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
     "controller_remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
@@ -169,14 +165,14 @@ def _is_newer(previous: datetime | None, current: datetime | None) -> bool:
     return previous is not None and current is not None and previous > current
 
 
-def _config_is_newer(previous: object, current: object) -> bool:
-    """True if ``previous`` has the later controls and settings.
+def _controls_are_newer(previous: object, current: object) -> bool:
+    """True if ``previous`` has the later controls.
 
     The server's date decides when it differs. Automatic changes may not advance it, so for
     equal dates the controls' own date decides, unless it lies in the future: the clock of
     whoever set it is then wrong, and it would outrank every later change.
     """
-    before, now = _date(previous, "config_updated_at"), _date(current, "config_updated_at")
+    before, now = _date(previous, "controls_written_at"), _date(current, "controls_written_at")
     if before != now:
         return _is_newer(before, now)
     changed = _date(previous, "controls_updated_at")
@@ -195,8 +191,8 @@ def _newer_parts(kind: str, previous: object, current: object) -> dict[str, Any]
     """
     kept: dict[str, Any] = {}
     for path, names in _DATED_PARTS[kind]:
-        if path == "config_updated_at":
-            newer = _config_is_newer(previous, current)
+        if path == "controls_written_at":
+            newer = _controls_are_newer(previous, current)
         else:
             newer = _is_newer(_date(previous, path), _date(current, path))
         if newer:
@@ -249,8 +245,9 @@ _CARRIED_FIELDS = (
     "created_at",
     "port_count",
     "hosted_wifi",
-    "config_updated_at",
+    "controls_written_at",
     "controls_updated_at",
+    "settings_written_at",
 )
 
 
@@ -405,10 +402,10 @@ class SystemSnapshot:
 
         Pass the snapshot that is current *after* the fetch, so updates that arrived during
         it count. Each device report (state, presence, occupancy, …) is compared by its own
-        timestamp. Controls and settings are compared by ``config_updated_at``, which the
-        server sets, then by ``controls_updated_at``. The set of devices always comes from
-        this snapshot, as does a device it reports with no state (offline). Wi-Fi and mesh
-        details are not compared.
+        timestamp. Controls and settings are compared by ``controls_written_at`` and
+        ``settings_written_at``, which the server sets, and controls then by
+        ``controls_updated_at``. The set of devices always comes from this snapshot, as does a
+        device it reports with no state (offline). Wi-Fi and mesh details are not compared.
         """
         if previous is self:
             return
@@ -471,10 +468,9 @@ class SystemSnapshot:
                     updates["occupancy"] = s.occupancy
                 if space.created_at is None and s.created_at is not None:
                     updates["created_at"] = s.created_at
-                if space.config_updated_at is None:
-                    updates["config_updated_at"] = s.config_updated_at
-                if space.controls_updated_at is None:
-                    updates["controls_updated_at"] = s.controls_updated_at
+                for name in ("controls_written_at", "controls_updated_at", "settings_written_at"):
+                    if getattr(space, name) is None:
+                        updates[name] = getattr(s, name)
                 if updates:
                     space = replace(space, **updates)
                 self.spaces[i] = space
@@ -745,10 +741,9 @@ class SystemSnapshot:
                         updates[name] = getattr(q, name)
                 if qsm.created_at is None and q.created_at is not None:
                     updates["created_at"] = q.created_at
-                if qsm.config_updated_at is None:
-                    updates["config_updated_at"] = q.config_updated_at
-                if qsm.controls_updated_at is None:
-                    updates["controls_updated_at"] = q.controls_updated_at
+                for name in ("controls_written_at", "controls_updated_at"):
+                    if getattr(qsm, name) is None:
+                        updates[name] = getattr(q, name)
                 if updates:
                     qsm = replace(qsm, **updates)
                 self.quilt_smart_modules[i] = qsm

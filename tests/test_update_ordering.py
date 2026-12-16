@@ -87,6 +87,7 @@ CONFIG: dict[str, Callable[[SystemSnapshot], Any]] = {
     "dial mode": lambda s: s.controllers[0].remote_sensor_mode,
     "module led": lambda s: s.quilt_smart_modules[0].led_color_code,
 }
+CONTROLS = {name: get for name, get in CONFIG.items() if not name.endswith("name")}
 REPORTS: dict[str, Callable[[SystemSnapshot], Any]] = {
     "room temp": lambda s: s.spaces[0].state.ambient_temperature_c,
     "occupancy": lambda s: s.spaces[0].occupancy_state,
@@ -128,7 +129,7 @@ async def _refetch(current: SystemSnapshot, reply: SystemSnapshot) -> SystemSnap
 
 async def test_older_refetch_keeps_everything_newer() -> None:
     current = _snapshot(1, T0, T0)
-    _apply_all(current, _snapshot(2, LATER, T0 + timedelta(seconds=5)))
+    _apply_all(current, _snapshot(2, LATER, LATER))
     fresh = await _refetch(current, _snapshot(1, T0, T0))
     assert _values(fresh, CONFIG | REPORTS) == {2}
 
@@ -146,7 +147,7 @@ async def test_settings_and_reports_are_ordered_separately() -> None:
 
 
 def test_late_stream_update_is_ignored() -> None:
-    current = _snapshot(2, LATER, T0 + timedelta(seconds=5))
+    current = _snapshot(2, LATER, LATER)
     _apply_all(current, _snapshot(1, T0, T0))
     assert _values(current, CONFIG | REPORTS) == {2}
 
@@ -159,6 +160,26 @@ async def test_a_fast_client_clock_cannot_pin_a_setpoint() -> None:
     assert fresh.spaces[0].controls.heating_setpoint_c == 2
 
 
+def test_settings_update_does_not_block_an_earlier_controls_update() -> None:
+    current = _snapshot(1, T0, T0)
+
+    def partial(at: datetime) -> hds.Space:
+        diff = hds.Space(header=hds.EntityMetadata(object_id="x"))
+        diff.header.updated_ts.FromDatetime(at)
+        return diff
+
+    rename = partial(T0 + timedelta(seconds=2))
+    rename.settings.name = "Renamed"
+    current.apply_space(Space.from_proto(rename))
+    change = partial(T0 + timedelta(seconds=1))
+    change.settings.name = "Room 1"
+    change.controls.hvac_mode = hds.HVAC_MODE_HEAT
+    change.controls.heating_temperature_setpoint_c = 23
+    merged = current.apply_space(Space.from_proto(change))
+    assert merged.controls.heating_setpoint_c == 23
+    assert merged.name == "Renamed"
+
+
 async def test_telemetry_update_does_not_date_the_settings() -> None:
     """A state-only diff repeats the header, but says nothing about the controls."""
     current = _snapshot(1, T0, T0)
@@ -166,7 +187,7 @@ async def test_telemetry_update_does_not_date_the_settings() -> None:
     diff.header.updated_ts.FromDatetime(LATER)
     diff.state.ambient_temperature_c = 1
     current.apply_space(Space.from_proto(diff))
-    assert current.spaces[0].config_updated_at == T0
+    assert current.spaces[0].controls_written_at == T0
 
 
 def _automatic_change(n: int, at: datetime) -> SystemSnapshot:
@@ -181,15 +202,15 @@ async def test_automatic_change_survives_an_older_refetch() -> None:
     current = _automatic_change(1, T0)
     _apply_all(current, _automatic_change(2, LATER))
     fresh = await _refetch(current, _automatic_change(1, T0))
-    assert _values(fresh, CONFIG) == {2}
+    assert _values(fresh, CONTROLS) == {2}
     _apply_all(fresh, _automatic_change(1, T0))  # a late push
-    assert _values(fresh, CONFIG) == {2}
+    assert _values(fresh, CONTROLS) == {2}
 
 
 async def test_controls_dated_in_the_future_do_not_outrank_an_automatic_change() -> None:
     ahead = datetime.now(UTC) + timedelta(hours=1)
     fresh = await _refetch(_automatic_change(1, ahead), _automatic_change(2, LATER))
-    assert _values(fresh, CONFIG) == {2}
+    assert _values(fresh, CONTROLS) == {2}
 
 
 # ─── Stream closed by the server ─────────────────────────────────────────────

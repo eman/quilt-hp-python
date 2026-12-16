@@ -9,7 +9,6 @@ from typing import Any, cast
 from google.protobuf.message import Message
 
 from quilt_hp.models._helpers import (
-    config_updated_at,
     controls_updated_at,
     enum_or,
     local_comms_last_session_change,
@@ -19,6 +18,7 @@ from quilt_hp.models._helpers import (
     reported_recently,
     timestamp_or_none,
     unknown_value,
+    written_at,
 )
 from quilt_hp.models.enums import (
     ControllerOrientation,
@@ -123,11 +123,13 @@ class Controller:
     """``ControllerHardware.production_ts``."""
     created_at: datetime | None = None
     """When this Dial was added to the system."""
-    config_updated_at: datetime | None = None
-    """``header.updated_ts``: set by the server when a controls or settings change is written.
-    Automatic changes, such as auto-away, may not advance it."""
+    controls_written_at: datetime | None = None
+    """``header.updated_ts`` of the last update with controls. The server sets it when controls
+    or settings are written; automatic changes, such as auto-away, may not advance it."""
     controls_updated_at: datetime | None = None
     """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
+    settings_written_at: datetime | None = None
+    """``header.updated_ts`` of the last update with settings."""
     unknown_remote_sensor_mode: int = (
         0  # wire value of remote_sensor_mode if not known here, else 0
     )
@@ -248,7 +250,8 @@ class Controller:
             hosted_wifi=_wifi(w),
             manufactured_at=manufactured_at,
             created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
-            config_updated_at=config_updated_at(p),
+            controls_written_at=written_at(p, "controls"),
+            settings_written_at=written_at(p, "settings"),
             controls_updated_at=controls_updated_at(p),
             raw_thermistor_c=st.sht4x_temperature_c if st is not None else None,
             pcb_temperature_a_c=st.encoder_temperature_c if st is not None else None,

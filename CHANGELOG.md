@@ -7,8 +7,9 @@
   `keep_newer_reports()` and the `apply_*` methods already kept newer indoor unit and Dial
   telemetry. They now do the same for controls and settings (so a setpoint doesn't jump back),
   room temperature and occupancy, outdoor unit data, Smart Module sensors and remote sensors.
-  Controls and settings are ordered by the new `config_updated_at`, which the server sets, and
-  then by `controls_updated_at`, because automatic changes may not advance the first.
+  Controls and settings are ordered by the new `controls_written_at` and `settings_written_at`,
+  which the server sets, and controls then by `controls_updated_at`, because automatic changes may
+  not advance the first. Timestamps now keep microseconds instead of whole seconds.
 - **The stream reconnects when the server closes it without an error.** It used to stop without
   calling `on_error`. It now uses the normal back-off and `max_reconnects`.
 - **A value this version doesn't know no longer breaks parsing.** A new mode or state number from

@@ -15,13 +15,13 @@ from datetime import datetime
 from typing import Any, cast
 
 from quilt_hp.models._helpers import (
-    config_updated_at,
     controls_updated_at,
     enum_or,
     local_comms_last_session_change,
     parse_wifi_state,
     present_submsg,
     timestamp_or_none,
+    written_at,
 )
 from quilt_hp.models.enums import (
     LocalCommsHealthReason,
@@ -156,9 +156,9 @@ class QuiltSmartModule:
     """
     created_at: datetime | None = None
     """When this module was added to the system."""
-    config_updated_at: datetime | None = None
-    """``header.updated_ts``: set by the server when a controls or settings change is written.
-    Automatic changes, such as auto-away, may not advance it."""
+    controls_written_at: datetime | None = None
+    """``header.updated_ts`` of the last update with controls. The server sets it when controls
+    or settings are written; automatic changes, such as auto-away, may not advance it."""
     controls_updated_at: datetime | None = None
     """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
 
@@ -199,7 +199,7 @@ class QuiltSmartModule:
         return cls(
             id=p.header.object_id,
             created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
-            config_updated_at=config_updated_at(p),
+            controls_written_at=written_at(p, "controls"),
             controls_updated_at=controls_updated_at(p),
             system_id=p.header.system_id,
             led_color_code=c.led_color_code if c is not None else 0,
