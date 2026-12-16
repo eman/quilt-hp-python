@@ -88,7 +88,7 @@ An IndoorUnit is a wall-mounted mini-split head unit (7⅞ in tall × 38¼ in wi
 
 ### Online detection
 
-`IndoorUnit.is_online` returns `True` if the IDU sent a state update within the last 5 minutes (matches the `_ONLINE_THRESHOLD_MINUTES = 5` constant). An offline IDU's controls data is stale. `IndoorUnit.led_on` applies the online gate: it returns `False` for offline IDUs regardless of the LED color/brightness values.
+`IndoorUnit.is_online` returns `True` if the IDU sent a state update within the last 11 minutes (`quilt_hp.const.DEVICE_ONLINE_WINDOW`). The app uses 5 minutes, but an idle system reports only every 5 minutes, so that limit marks healthy units offline just before each report. `Controller.is_online` uses the same window. An offline IDU's controls data is stale. `IndoorUnit.led_on` applies the online gate: it returns `False` for offline IDUs regardless of the LED color/brightness values.
 
 ### LED state semantics
 

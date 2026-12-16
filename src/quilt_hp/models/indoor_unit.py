@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, ClassVar, cast
 
 from quilt_hp.const import (
     ABSENT_FAN_SPEED_MODE_SENTINEL,
     LOUVER_FIXED_POSITION_SENTINEL,
 )
-from quilt_hp.models._helpers import enum_or, lookup_hardware, present_submsg, timestamp_or_none
+from quilt_hp.models._helpers import (
+    enum_or,
+    lookup_hardware,
+    present_submsg,
+    reported_recently,
+    timestamp_or_none,
+)
 from quilt_hp.models.enums import (
     AmbientTemperatureSource,
     ConditionState,
@@ -27,8 +33,6 @@ from quilt_hp.models.enums import (
     LouverMode,
     Presence,
 )
-
-_ONLINE_THRESHOLD_MINUTES = 5
 
 
 @dataclass(slots=True)
@@ -133,6 +137,7 @@ class IndoorUnitPerformanceData:
     coil_temperature_c: float
     gas_pipe_temperature_c: float
     liquid_pipe_temperature_c: float
+    updated_at: datetime | None = None
 
     @property
     def energy_kwh(self) -> float:
@@ -161,6 +166,7 @@ class IndoorUnitPerformanceMetrics:
     (0.5 / 0.5 for two, 1.0 for one). Use it to apportion outdoor-unit energy per room.
     0.0 means not reported (the proto3 default), as with the other metrics here.
     """
+    updated_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -174,6 +180,7 @@ class IndoorUnitHvacInputs:
     hvac_mode: HVACMode
     hvac_state: HVACState
     hvac_controller_type: HvacControllerType = HvacControllerType.UNSPECIFIED
+    updated_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -234,6 +241,7 @@ class IndoorUnitConditions:
     mode_conflict_avoidance: int
     outdoor_unit_communication_error: int
     compressor_minimum_run_time: int = 0
+    updated_at: datetime | None = None
 
     def states(self) -> dict[str, ConditionState]:
         """Every condition mapped to its :class:`ConditionState`.
@@ -270,6 +278,7 @@ class IndoorUnitPresence:
 
     sensor0_presence: Presence
     sensor1_presence: Presence
+    updated_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -284,6 +293,7 @@ class IndoorUnitOccupancy:
     """
 
     occupancy_state: int
+    updated_at: datetime | None = None
 
 
 @dataclass(slots=True)
@@ -401,15 +411,12 @@ class IndoorUnit:
 
     @property
     def is_online(self) -> bool:
-        """True if the IDU has sent a state update within the last 5 minutes.
+        """True if the IDU has reported its state within ``const.DEVICE_ONLINE_WINDOW``.
+
+        The window is 11 minutes, because an idle system reports only every 5 minutes.
         An offline IDU may have stale controls data — treat LED as off.
         """
-        ts = self.state.updated_at
-        if ts is None:
-            return False
-        now = datetime.now(tz=UTC)
-        delta_minutes = (now - ts).total_seconds() / 60
-        return delta_minutes < _ONLINE_THRESHOLD_MINUTES
+        return reported_recently(self.state.updated_at)
 
     @property
     def led_on(self) -> bool:
@@ -478,6 +485,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             coil_temperature_c=pd.coil_temperature_c,
             gas_pipe_temperature_c=pd.gas_pipe_temperature_c,
             liquid_pipe_temperature_c=pd.liquid_pipe_temperature_c,
+            updated_at=timestamp_or_none(getattr(pd, "updated_ts", None)),
         )
 
     pm = present_submsg(proto, "performance_metrics")
@@ -496,6 +504,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             hvac_energy_j=pm.hvac_energy_j,
             led_energy_j=pm.led_energy_j,
             odu_usage_fraction=getattr(pm, "odu_usage_fraction", 0.0),
+            updated_at=timestamp_or_none(getattr(pm, "updated_ts", None)),
         )
 
     hvac_inputs = None
@@ -513,6 +522,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             hvac_mode=HVACMode(hi.hvac_mode),
             hvac_state=HVACState(hi.hvac_state),
             hvac_controller_type=HvacControllerType(hi.hvac_controller_type),
+            updated_at=timestamp_or_none(getattr(hi, "updated_ts", None)),
         )
 
     commands = None
@@ -540,6 +550,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             mode_conflict_avoidance=co.mode_conflict_avoidance,
             outdoor_unit_communication_error=co.outdoor_unit_communication_error,
             compressor_minimum_run_time=co.compressor_minimum_run_time,
+            updated_at=timestamp_or_none(getattr(co, "updated_ts", None)),
         )
 
     presence_state = None
@@ -549,6 +560,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
         presence_state = IndoorUnitPresence(
             sensor0_presence=Presence(pres.sensor_0_presence),
             sensor1_presence=Presence(pres.sensor_1_presence),
+            updated_at=timestamp_or_none(getattr(pres, "updated_ts", None)),
         )
 
     occupancy_state = None
@@ -557,6 +569,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
         occ = cast("Any", occ)
         occupancy_state = IndoorUnitOccupancy(
             occupancy_state=occ.occupancy_state,
+            updated_at=timestamp_or_none(getattr(occ, "updated_ts", None)),
         )
 
     st = present_submsg(proto, "settings")

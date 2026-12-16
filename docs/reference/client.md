@@ -91,7 +91,7 @@ The message is the server's explanation.
 ### `__version__`
 
 ```python
-__version__: str  # e.g. "0.6.0"
+__version__: str  # e.g. "0.7.1"
 ```
 
 ---

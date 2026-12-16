@@ -15,6 +15,7 @@ from typing import Any, Protocol, cast
 try:
     import typer
     from rich.console import Console
+    from rich.markup import escape
 except ImportError:
     print("CLI dependencies not found. Install with: pip install 'quilt-hp-python[cli]'")
     sys.exit(1)
@@ -32,6 +33,22 @@ app = typer.Typer(help="Quilt HVAC command-line interface.")
 console = Console()
 _store = FileStore()
 _settings = SettingsStore()
+
+
+def _print_json(payload: Any, **kwargs: Any) -> None:
+    """Write JSON straight to stdout.
+
+    Never route machine-readable output through ``console.print``: Rich would
+    parse ``[...]`` in values as markup and soft-wrap long lines, corrupting
+    the JSON.
+    """
+    sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True, **kwargs) + "\n")
+    sys.stdout.flush()
+
+
+def _plain(text: str) -> None:
+    """Print a line that contains device/room data and no Rich markup."""
+    console.print(text, markup=False)
 
 
 class OutputMode(StrEnum):
@@ -91,10 +108,10 @@ def _handle_errors[T](
         try:
             return await func(*args, **kwargs)
         except QuiltAuthError as exc:
-            console.print(f"[red]Authentication failed: {exc}[/red]")
+            console.print(f"[red]Authentication failed: {escape(str(exc))}[/red]")
             raise typer.Exit(1) from None
         except QuiltError as exc:
-            console.print(f"[red]Error: {exc}[/red]")
+            console.print(f"[red]Error: {escape(str(exc))}[/red]")
             raise typer.Exit(1) from None
 
     return _wrapped
@@ -412,12 +429,14 @@ def _snapshot_payload(snap: SystemSnapshot) -> dict[str, Any]:
 
 def _print_snapshot_summary(data: dict[str, Any]) -> None:
     if data.get("version_at"):
-        console.print(f"[bold]Configuration last changed[/bold] {data['version_at']}\n")
+        console.print(
+            f"[bold]Configuration last changed[/bold] {escape(str(data['version_at']))}\n"
+        )
     console.print("[bold]Spaces[/bold]")
     for space in data["spaces"]:
         controls = space["controls"]
         state = space["state"]
-        console.print(
+        _plain(
             f"  {space['name']} ({space['id']}) "
             f"mode={controls['hvac_mode']} "
             f"setpoint={controls['display_setpoint']} "
@@ -427,7 +446,7 @@ def _print_snapshot_summary(data: dict[str, Any]) -> None:
     console.print("\n[bold]Indoor Units[/bold]")
     for idu in data["indoor_units"]:
         st = idu["state"]
-        console.print(
+        _plain(
             f"  {idu['id']} space={idu['space_name'] or idu['space_id']} "
             f"mode={st['hvac_mode']}/{st['hvac_state']} "
             f"ambient={_fmt_c(st['ambient_temperature_c'])} "
@@ -436,7 +455,7 @@ def _print_snapshot_summary(data: dict[str, Any]) -> None:
 
     console.print("\n[bold]Outdoor Units[/bold]")
     for odu in data["outdoor_units"]:
-        console.print(
+        _plain(
             f"  {odu['id']} model={odu['model_sku'] or '--'} serial={odu['serial_number'] or '--'}"
         )
 
@@ -444,7 +463,7 @@ def _print_snapshot_summary(data: dict[str, Any]) -> None:
     for ctrl in data["controllers"]:
         lc = ctrl.get("local_comms_health", "UNSPECIFIED")
         lc_str = f" local={lc}" if lc not in ("UNSPECIFIED", "HEALTHY") else ""
-        console.print(
+        _plain(
             f"  {ctrl['name']} ({ctrl['id']}) space={ctrl['space_name'] or ctrl['space_id']} "
             f"ambient={_fmt_c(ctrl['ambient_temperature_c'])} display={ctrl['view_state']}{lc_str}"
             + ("" if ctrl["is_online"] else " [OFFLINE]")
@@ -452,35 +471,35 @@ def _print_snapshot_summary(data: dict[str, Any]) -> None:
 
     console.print("\n[bold]Remote Sensors[/bold]")
     for rs in data["remote_sensors"]:
-        console.print(
+        _plain(
             f"  {rs['id']} idu={rs['indoor_unit_id']} "
             f"temp={_fmt_c(rs['ambient_temperature_c'])} humidity={_fmt_pct(rs['humidity_percent'])}"
         )
 
     console.print("\n[bold]Controller Remote Sensors[/bold]")
     for rs in data["controller_remote_sensors"]:
-        console.print(
+        _plain(
             f"  {rs['id']} controller={rs['controller_id']} "
             f"temp={_fmt_c(rs['ambient_temperature_c'])} humidity={_fmt_pct(rs['humidity_percent'])}"
         )
 
     console.print("\n[bold]QSMs[/bold]")
     for qsm in data["quilt_smart_modules"]:
-        console.print(f"  {qsm['id']}")
+        _plain(f"  {qsm['id']}")
 
     console.print("\n[bold]Software Update Entities[/bold]")
     for sui in data["software_update_infos"]:
         links = ",".join(sui["linked_entities"]) or "--"
-        console.print(f"  {sui['id']} linked={links}")
+        _plain(f"  {sui['id']} linked={links}")
 
     console.print("\n[bold]Update Topics[/bold]")
     for topic in data["update_entities"]:
-        console.print(f"  {topic['topic']}")
+        _plain(f"  {topic['topic']}")
 
 
 def _emit_output(mode: OutputMode, payload: dict[str, Any]) -> None:
     if mode == OutputMode.JSON:
-        console.print(json.dumps(payload, indent=2, sort_keys=True))
+        _print_json(payload)
         return
     _print_snapshot_summary(payload)
 
@@ -498,7 +517,7 @@ def login(
             # Try silent login first (uses cached/refreshed token, no OTP).
             try:
                 await client.login()
-                console.print(f"[green]✓ Already logged in as {email}[/green]")
+                console.print(f"[green]✓ Already logged in as {escape(email)}[/green]")
                 return
             except QuiltAuthError:
                 pass  # expected — cached tokens absent/expired, proceed to OTP
@@ -506,7 +525,7 @@ def login(
             # Cached tokens absent/expired — trigger OTP flow and prompt.
             async def _prompt_for_otp(challenge_email: str) -> str:
                 console.print(
-                    f"[yellow]✉ OTP sent to {challenge_email} — check your email.[/yellow]"
+                    f"[yellow]✉ OTP sent to {escape(challenge_email)} — check your email.[/yellow]"
                 )
                 # typer.prompt blocks on stdin — run it off the event loop.
                 code = await asyncio.to_thread(typer.prompt, "Enter OTP code")
@@ -582,7 +601,7 @@ def devices(
                 "update_entities": payload["update_entities"],
             }
             if output == OutputMode.JSON:
-                console.print(json.dumps(device_payload, indent=2, sort_keys=True))
+                _print_json(device_payload)
                 return
 
             for key, items in device_payload.items():
@@ -592,7 +611,7 @@ def devices(
                     refs = ", ".join(
                         f"{k}={v}" for k, v in item.items() if k != "id" and v is not None
                     )
-                    console.print(f"  {left}{f' ({refs})' if refs else ''}")
+                    _plain(f"  {left}{f' ({refs})' if refs else ''}")
 
     _run(_devices())
 
@@ -670,12 +689,12 @@ def values(
                 ],
             }
             if output == OutputMode.JSON:
-                console.print(json.dumps(value_payload, indent=2, sort_keys=True))
+                _print_json(value_payload)
                 return
 
             console.print("[bold]Spaces[/bold]")
             for space in value_payload["spaces"]:
-                console.print(
+                _plain(
                     f"  {space['name']} ({space['id']}) "
                     f"ambient={_fmt_c(space['ambient_temperature_c'])} "
                     f"setpoint={space['display_setpoint']} "
@@ -683,7 +702,7 @@ def values(
                 )
             console.print("\n[bold]Indoor Units[/bold]")
             for idu in value_payload["indoor_units"]:
-                console.print(
+                _plain(
                     f"  {idu['id']} space={idu['space_id']} "
                     f"ambient={_fmt_c(idu['ambient_temperature_c'])} "
                     f"humidity={_fmt_pct(idu['ambient_humidity_percent'])} "
@@ -694,7 +713,7 @@ def values(
             console.print("\n[bold]Outdoor Units[/bold]")
             for odu in value_payload["outdoor_units"]:
                 perf = odu["performance_data"] or {}
-                console.print(
+                _plain(
                     f"  {odu['id']} compressor={perf.get('compressor_frequency_hz')}Hz "
                     f"ambient={_fmt_c(perf.get('ambient_temperature_c'))} "
                     f"coil={_fmt_c(perf.get('coil_temperature_c'))}"
@@ -702,7 +721,7 @@ def values(
 
             console.print("\n[bold]Controllers[/bold]")
             for ctrl in value_payload["controllers"]:
-                console.print(
+                _plain(
                     f"  {ctrl['name']} ({ctrl['id']}) ambient={_fmt_c(ctrl['ambient_temperature_c'])} "
                     f"thermistor={_fmt_c(ctrl['raw_thermistor_c'])} display={ctrl['view_state']} "
                     f"brightness={_fmt_frac(ctrl['screen_brightness'])} presence={ctrl['presence_detected']} "
@@ -712,14 +731,14 @@ def values(
 
             console.print("\n[bold]Remote Sensors[/bold]")
             for rs in value_payload["remote_sensors"]:
-                console.print(
+                _plain(
                     f"  {rs['id']} idu={rs['indoor_unit_id']} "
                     f"temp={_fmt_c(rs['ambient_temperature_c'])} humidity={_fmt_pct(rs['humidity_percent'])}"
                 )
 
             console.print("\n[bold]Controller Remote Sensors[/bold]")
             for rs in value_payload["controller_remote_sensors"]:
-                console.print(
+                _plain(
                     f"  {rs['id']} controller={rs['controller_id']} "
                     f"temp={_fmt_c(rs['ambient_temperature_c'])} humidity={_fmt_pct(rs['humidity_percent'])}"
                 )
@@ -727,7 +746,7 @@ def values(
             console.print("\n[bold]QSM Sensors[/bold]")
             for qsm in value_payload["quilt_smart_modules"]:
                 sensors = qsm["sensors"] or {}
-                console.print(
+                _plain(
                     f"  {qsm['id']} phase={sensors.get('phase_detected_raw')} "
                     f"target={sensors.get('target_detected_raw')} "
                     f"illuminance={sensors.get('als_illuminance_raw')}"
@@ -764,7 +783,7 @@ def diagnostics(
             diag = snapshot.diagnostics()
 
             if output == OutputMode.JSON:
-                console.print(json.dumps(asdict(diag), indent=2, sort_keys=True, default=str))
+                _print_json(asdict(diag), default=str)
                 return
 
             idus = (
@@ -786,14 +805,17 @@ def diagnostics(
             for d in idus:
                 status = "online" if d.online else "[dim]offline[/dim]"
                 faults = (
-                    "[red]" + ", ".join(d.active_faults) + "[/red]" if d.active_faults else "none"
+                    "[red]" + escape(", ".join(d.active_faults)) + "[/red]"
+                    if d.active_faults
+                    else "none"
                 )
                 name = d.name or d.space_name or d.indoor_unit_id
                 console.print(
-                    f"[bold]{name}[/bold] ({d.space_name}) — {status}, state={d.hvac_state}"
+                    f"[bold]{escape(str(name))}[/bold] ({escape(str(d.space_name))}) — {status}, "
+                    f"state={d.hvac_state}"
                 )
                 console.print(f"    faults: {faults}")
-                console.print(
+                _plain(
                     "    refrigerant: "
                     f"coil={_fmt_c(d.coil_temperature_c)} "
                     f"gas={_fmt_c(d.gas_pipe_temperature_c)} "
@@ -808,15 +830,15 @@ def diagnostics(
                     if d.odu_usage_fraction is not None
                     else ""
                 )
-                console.print(f"    power: {_fmt_w(d.hvac_power_w)}{share}")
+                _plain(f"    power: {_fmt_w(d.hvac_power_w)}{share}")
                 if d.under_test:
                     detail = " ".join(f"{k}={v}" for k, v in d.test.items())
-                    console.print(f"    [yellow]under test: {detail}[/yellow]")
+                    console.print(f"    [yellow]under test: {escape(detail)}[/yellow]")
                 console.print()
 
             console.print("[bold]Outdoor Units[/bold]")
             for o in diag.outdoor_units:
-                console.print(
+                _plain(
                     f"  {o.outdoor_unit_id} state={o.hvac_state} "
                     f"raw_sensors={'yes' if o.raw_sensors_available else 'no (cloud-withheld)'}"
                 )
@@ -849,8 +871,8 @@ def presets(
                     f"{cs.cooling_setpoint_c:.1f}°C" if cs.cooling_setpoint_c is not None else "--"
                 )
                 fan = cs.fan_speed.name
-                console.print(f"\n  [cyan]{cs.name}[/cyan] ({cs.type.name})")
-                console.print(f"    Mode: {mode}  Heat: {heat}  Cool: {cool}  Fan: {fan}")
+                console.print(f"\n  [cyan]{escape(cs.name)}[/cyan] ({cs.type.name})")
+                _plain(f"    Mode: {mode}  Heat: {heat}  Cool: {cool}  Fan: {fan}")
             console.print()
 
     _run(_presets())
@@ -873,7 +895,7 @@ def schedules(
             for week in snapshot.schedule_weeks:
                 space = next((s for s in snapshot.spaces if s.id == week.space_id), None)
                 space_name = space.name if space else "Unknown Space"
-                console.print(f"\n  [green][{space_name}][/green]")
+                console.print(f"\n  [green]{escape(f'[{space_name}]')}[/green]")
 
                 seen_days = set()
                 for wd in week.days:
@@ -885,12 +907,14 @@ def schedules(
                         continue
 
                     wdays = [w.weekday_name for w in week.days if w.day_id == day.id]
-                    console.print(f"    [yellow]{', '.join(wdays)}[/yellow]: {day.name}")
+                    console.print(f"    [yellow]{', '.join(wdays)}[/yellow]: {escape(day.name)}")
 
                     for ev in day.events:
                         cs = cs_by_id.get(ev.comfort_setting_id)
                         name = cs.name if cs else "Unknown"
-                        console.print(f"      {ev.start_time} → [cyan]{name}[/cyan]")
+                        console.print(
+                            f"      {escape(str(ev.start_time))} → [cyan]{escape(name)}[/cyan]"
+                        )
             console.print()
 
     _run(_schedules())
@@ -938,7 +962,7 @@ def energy(
                 total = sm.total_kwh
                 if total == 0:
                     continue
-                console.print(f"  {name:<22}  total={total:.3f} kWh")
+                _plain(f"  {name:<22}  total={total:.3f} kWh")
 
     _run(_energy())
 
@@ -979,7 +1003,7 @@ def set_space(
                 raise KeyError(mode)
         except KeyError:
             valid = ", ".join(m.name.lower() for m in _SETTABLE_MODES)
-            console.print(f"[red]Invalid mode {mode!r}. Valid: {valid}[/red]")
+            console.print(f"[red]Invalid mode {escape(repr(mode))}. Valid: {valid}[/red]")
             raise typer.Exit(1) from None
     else:
         hvac_mode = None
@@ -991,7 +1015,7 @@ def set_space(
                 None,
             )
             if not space:
-                console.print(f"[red]Room {space_name!r} not found.[/red]")
+                console.print(f"[red]Room {escape(repr(space_name))} not found.[/red]")
                 raise typer.Exit(1)
 
             if fan:
@@ -999,7 +1023,9 @@ def set_space(
                     fan_speed: FanSpeed | None = FanSpeed[fan.upper()]
                 except KeyError:
                     valid = ", ".join(f.name.lower() for f in FanSpeed)
-                    console.print(f"[red]Invalid fan speed {fan!r}. Valid: {valid}[/red]")
+                    console.print(
+                        f"[red]Invalid fan speed {escape(repr(fan))}. Valid: {valid}[/red]"
+                    )
                     raise typer.Exit(1) from None
             else:
                 fan_speed = None
@@ -1016,13 +1042,13 @@ def set_space(
                 idus = snap.indoor_units_for_space(space)
                 if not idus:
                     console.print(
-                        f"[red]No indoor unit found for {space.name}; cannot set fan speed.[/red]"
+                        f"[red]No indoor unit found for {escape(space.name)}; cannot set fan speed.[/red]"
                     )
                     raise typer.Exit(1)
                 for idu in idus:
                     await client.set_indoor_unit(idu.id, fan_speed=fan_speed)
 
-            console.print(f"[green]✓ Updated {space.name}[/green]")
+            console.print(f"[green]✓ Updated {escape(space.name)}[/green]")
 
     _run(_set())
 

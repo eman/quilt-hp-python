@@ -320,3 +320,261 @@ def test_library_usable_without_bleak_installed() -> None:
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok", result.stdout
+
+
+async def test_malformed_read_raises_bluetooth_error(fake_bleak: Any) -> None:
+    async with BluetoothControlClient("AA:BB") as dial:
+        dial._client.reads[CLIMATE_STATE_UUID] = b"\xff\xff\xff"
+        with pytest.raises(QuiltBluetoothError, match="Malformed climate state"):
+            await dial.read_climate_state()
+
+
+async def test_malformed_action_response_raises_bluetooth_error(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Garbage(_FakeBleakClient):
+        async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+            self._notify[ACTION_RESPONSE_UUID](None, bytearray(b"\xff\xff\xff"))
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _Garbage)
+    async with BluetoothControlClient("AA:BB") as dial:
+        with pytest.raises(QuiltBluetoothError, match="Malformed action response"):
+            await dial.set_mode(ClimateMode.COOL)
+
+
+async def test_unknown_action_result_is_reported_not_crashed(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Future(_FakeBleakClient):
+        async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+            resp = ble.BluetoothActionResponse(result=99)  # type: ignore[arg-type]
+            self._notify[ACTION_RESPONSE_UUID](None, bytearray(resp.SerializeToString()))
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _Future)
+    async with BluetoothControlClient("AA:BB") as dial:
+        with pytest.raises(QuiltBluetoothError) as excinfo:
+            await dial.set_mode(ClimateMode.COOL)
+        assert excinfo.value.result is BluetoothActionResult.UNSPECIFIED
+
+
+async def test_malformed_change_notification_is_dropped(fake_bleak: Any) -> None:
+    seen: list[ChangeCounters] = []
+    async with BluetoothControlClient("AA:BB") as dial:
+        await dial.subscribe_changes(seen.append)
+        dial._client._notify[CHANGE_COUNTERS_UUID](None, bytearray(b"\xff\xff\xff"))
+    assert seen == []
+
+
+@pytest.mark.parametrize("percent", [-1, 101])
+async def test_set_fan_speed_rejects_out_of_range_percent(fake_bleak: Any, percent: int) -> None:
+    async with BluetoothControlClient("AA:BB") as dial:
+        with pytest.raises(ValueError, match="between 0 and 100"):
+            await dial.set_fan_speed(FanSpeedMode.PERCENT, percent=percent)
+        assert dial._client.written == []
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+async def test_set_temperatures_rejects_non_finite(fake_bleak: Any, value: float) -> None:
+    async with BluetoothControlClient("AA:BB") as dial:
+        with pytest.raises(ValueError, match="finite"):
+            await dial.set_temperatures(heat_c=value)
+        assert dial._client.written == []
+
+
+async def test_concurrent_actions_are_serialized(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Responses carry no request id, so a second write must wait for the first reply."""
+    import asyncio
+
+    in_flight = 0
+    max_in_flight = 0
+
+    class _Slow(_FakeBleakClient):
+        async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+            nonlocal in_flight, max_in_flight
+            in_flight += 1
+            max_in_flight = max(max_in_flight, in_flight)
+            self.written.append((uuid, bytes(data)))
+
+            async def _reply() -> None:
+                nonlocal in_flight
+                await asyncio.sleep(0.01)
+                in_flight -= 1
+                resp = ble.BluetoothActionResponse(result=ble.RESULT_OK)
+                self._notify[ACTION_RESPONSE_UUID](None, bytearray(resp.SerializeToString()))
+
+            asyncio.get_running_loop().create_task(_reply())
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _Slow)
+    async with BluetoothControlClient("AA:BB") as dial:
+        await asyncio.gather(dial.set_mode(ClimateMode.COOL), dial.set_mode(ClimateMode.HEAT))
+    assert max_in_flight == 1
+    assert len(dial._client.written) == 2
+
+
+class _LateFirstReply(_FakeBleakClient):
+    """Replies to the first action only after the caller has timed out; later ones promptly.
+
+    Each reply echoes the request's mode in its message, so a test can tell whose reply
+    was consumed.
+    """
+
+    def __init__(self, device: Any) -> None:
+        super().__init__(device)
+        self.late_reply_sent = None  # asyncio.Event, created lazily on the running loop
+
+    async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+        import asyncio
+
+        self.written.append((uuid, bytes(data)))
+        req = ble.BluetoothActionRequest()
+        req.ParseFromString(bytes(data))
+        resp = ble.BluetoothActionResponse(
+            result=ble.RESULT_UNAVAILABLE, message=f"reply-to-mode-{req.set_mode.mode}"
+        )
+        cb = self._notify[ACTION_RESPONSE_UUID]
+        if len(self.written) == 1:
+            self.late_reply_sent = asyncio.Event()
+
+            async def _late() -> None:
+                await asyncio.sleep(0.1)
+                cb(None, bytearray(resp.SerializeToString()))
+                assert self.late_reply_sent is not None
+                self.late_reply_sent.set()
+
+            asyncio.get_running_loop().create_task(_late())
+        else:
+            cb(None, bytearray(resp.SerializeToString()))
+
+
+async def test_late_reply_after_timeout_is_never_taken_as_the_next_reply(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fake_bleak, "BleakClient", _LateFirstReply)
+    async with BluetoothControlClient("AA:BB", action_timeout=0.02) as dial:
+        with pytest.raises(QuiltBluetoothError, match="No action response"):
+            await dial.set_mode(ClimateMode.COOL)
+        await dial._client.late_reply_sent.wait()  # the stale reply is now queued
+
+        # Refused outright: nothing written, stale reply not consumed as this one's.
+        with pytest.raises(QuiltBluetoothError, match="resynchronize"):
+            await dial.set_mode(ClimateMode.HEAT)
+        assert len(dial._client.written) == 1
+
+        # connect() resyncs; the next action reads its own reply, not the stale one.
+        await dial.connect()
+        with pytest.raises(QuiltBluetoothError) as excinfo:
+            await dial.set_mode(ClimateMode.HEAT)
+        assert f"reply-to-mode-{int(ClimateMode.HEAT)}" in str(excinfo.value)
+
+
+async def test_cancelled_action_invalidates_the_session(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    class _Silent(_FakeBleakClient):
+        async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+            self.written.append((uuid, bytes(data)))
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _Silent)
+    async with BluetoothControlClient("AA:BB") as dial:
+        task = asyncio.ensure_future(dial.set_mode(ClimateMode.COOL))
+        await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        with pytest.raises(QuiltBluetoothError, match="resynchronize"):
+            await dial.set_mode(ClimateMode.HEAT)
+        assert len(dial._client.written) == 1
+
+
+async def _desync(dial: BluetoothControlClient) -> None:
+    """Put *dial* in the out-of-sync state via a timed-out action."""
+    dial._action_timeout = 0.01
+    with pytest.raises(QuiltBluetoothError, match="No action response"):
+        await dial.set_mode(ClimateMode.COOL)
+
+
+class _SilentClient(_FakeBleakClient):
+    async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+        self.written.append((uuid, bytes(data)))
+
+
+async def test_resync_keeps_actions_blocked_when_old_link_will_not_drop(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class _Sticky(_SilentClient):
+        async def disconnect(self) -> None:
+            raise OSError("adapter busy")  # swallowed by BluetoothControlClient.disconnect
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _Sticky)
+    dial = BluetoothControlClient("AA:BB")
+    await dial.connect()
+    await _desync(dial)
+
+    with pytest.raises(QuiltBluetoothError, match="still connected"):
+        await dial.connect()
+    with pytest.raises(QuiltBluetoothError, match="resynchronize"):
+        await dial.set_mode(ClimateMode.HEAT)
+    assert len(dial._client.written) == 1
+
+
+async def test_resync_keeps_actions_blocked_when_reconnect_fails(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(fake_bleak, "BleakClient", _SilentClient)
+    dial = BluetoothControlClient("AA:BB")
+    await dial.connect()
+    await _desync(dial)
+
+    async def _fail() -> None:
+        raise OSError("out of range")
+
+    dial._client.connect = _fail
+    with pytest.raises(OSError, match="out of range"):
+        await dial.connect()
+    with pytest.raises(QuiltBluetoothError, match="resynchronize"):
+        await dial.set_mode(ClimateMode.HEAT)
+
+    # A connection that fails during setup (after the link is up) also keeps the guard.
+    async def _ok() -> None:
+        dial._client.is_connected = True
+
+    dial._client.connect = _ok
+    del dial._client.reads["f323923b-ee46-4296-b0c3-000000000006"]
+    with pytest.raises(QuiltBluetoothError, match="Failed to connect"):
+        await dial.connect()
+    with pytest.raises(QuiltBluetoothError, match="resynchronize"):
+        await dial.set_mode(ClimateMode.HEAT)
+    assert len(dial._client.written) == 1
+
+
+async def test_reconnect_waits_for_an_in_flight_action(
+    fake_bleak: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pending action must finish before connect() resyncs, so it can't re-flag the new link."""
+    import asyncio
+
+    class _SilentThenOk(_FakeBleakClient):
+        async def write_gatt_char(self, uuid: str, data: bytes) -> None:
+            self.written.append((uuid, bytes(data)))
+            if len(self.written) > 1:
+                resp = ble.BluetoothActionResponse(result=ble.RESULT_OK)
+                self._notify[ACTION_RESPONSE_UUID](None, bytearray(resp.SerializeToString()))
+
+    monkeypatch.setattr(fake_bleak, "BleakClient", _SilentThenOk)
+    dial = BluetoothControlClient("AA:BB", action_timeout=0.05)
+    await dial.connect()
+
+    pending = asyncio.ensure_future(dial.set_mode(ClimateMode.COOL))
+    await asyncio.sleep(0.01)  # the action is written and awaiting its reply
+    await dial.connect()  # must wait for the pending action to time out
+
+    assert pending.done()
+    with pytest.raises(QuiltBluetoothError, match="No action response"):
+        await pending
+    # The timed-out action flagged the *old* session; the new one is clean.
+    await dial.set_mode(ClimateMode.HEAT)
+    assert len(dial._client.written) == 2

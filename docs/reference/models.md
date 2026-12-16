@@ -189,6 +189,13 @@ snapshot.apply_controller_remote_sensor(sensor)
 snapshot.apply_software_update_info(info)
 ```
 
+A refetch can overlap a stream update and return the older device report. `get_snapshot()` keeps
+newer indoor unit and Dial telemetry merged into any snapshot from the same client that you still hold;
+each of an indoor unit's reports
+(state, presence, occupancy, …) is compared by its own `updated_at`. Everything else comes from the fresh
+snapshot. If updates arrive between `get_snapshot()` returning and you
+replacing your current snapshot, call `fresh.keep_newer_reports(current)` just before the swap.
+
 ---
 
 ### `Space`
@@ -363,7 +370,7 @@ class IndoorUnitState:
 ```
 
 `IndoorUnit.is_online` is computed locally from `state.updated_at`
-(`datetime.now(UTC) - updated_at < timedelta(minutes=5)`), and `IndoorUnit.led_on` returns `False`
+(`datetime.now(UTC) - updated_at < quilt_hp.const.DEVICE_ONLINE_WINDOW`, 11 minutes), and `IndoorUnit.led_on` returns `False`
 whenever `is_online` is `False`, even if `led_color_code` is non-zero.
 
 #### `IndoorUnitPerformanceMetrics`
@@ -422,10 +429,12 @@ rather than the room's controls.
 class IndoorUnitPresence:
     sensor0_presence: Presence  # radar detection channel 0
     sensor1_presence: Presence  # radar detection channel 1
+    updated_at: datetime | None
 
 @dataclass
 class IndoorUnitOccupancy:
     occupancy_state: int  # OccupancyState proto value
+    updated_at: datetime | None
 ```
 
 Occupancy data comes in three tiers — don't treat them as interchangeable:
@@ -530,7 +539,7 @@ class Controller:
 
 Useful properties: `ambient_temperature_c` (→ `calibrated_ambient_c`, `None`
 when no state reading is available), `wifi_band`, `is_online` (state reported within
-the last 5 minutes, as in the app; online Dials report about every 10 s, and an offline
+the last 11 minutes; an idle system's Dials report about every 5 minutes, and an offline
 Dial is sent with no state at all), `uses_dial_temperature` (True when the room is
 controlled to this Dial's reading), `display_on` (`False` while
 asleep, `None` when unknown) and `presence_detected` (the Dial radar sees someone; this

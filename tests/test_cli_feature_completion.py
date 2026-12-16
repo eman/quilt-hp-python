@@ -325,3 +325,43 @@ def test_output_mode_validation_is_explicit() -> None:
     plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     text = re.sub(r"[\s│╭╮╰╯─]+", " ", plain)
     assert "'yaml' is not one of 'summary', 'json'" in text
+
+
+# A room name that is both Rich markup (``[bold]``, ``[/]``) and long enough
+# that Rich's soft-wrap at the default 80-column width would split it.
+_HOSTILE_NAME = "Den [bold]x[/bold] [/] [ red] [$primary] a\\[b] " + "word " * 30
+
+
+class _HostileSnapshot(_FakeSnapshot):
+    def __init__(self) -> None:
+        super().__init__()
+        self.spaces[0].name = _HOSTILE_NAME
+
+
+class _HostileClient(_FakeClient):
+    async def get_snapshot(self) -> _FakeSnapshot:
+        return _HostileSnapshot()
+
+
+def test_json_output_is_not_rewritten_by_rich_markup_or_wrapping() -> None:
+    with (
+        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
+        patch.object(cli_main, "QuiltClient", _HostileClient),
+    ):
+        result = runner.invoke(cli_main.app, ["info", "--output", "json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["spaces"][0]["name"] == _HOSTILE_NAME
+
+
+def test_summary_output_prints_markup_like_names_literally() -> None:
+    with (
+        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
+        patch.object(cli_main, "QuiltClient", _HostileClient),
+    ):
+        result = runner.invoke(cli_main.app, ["values"])
+
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.stdout.split())
+    assert "Den [bold]x[/bold] [/] [ red] [$primary] a\\[b]" in flat

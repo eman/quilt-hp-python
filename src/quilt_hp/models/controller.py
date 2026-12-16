@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, cast
 
 from quilt_hp.models._helpers import (
@@ -12,6 +12,7 @@ from quilt_hp.models._helpers import (
     lookup_hardware,
     parse_wifi_state,
     present_submsg,
+    reported_recently,
     timestamp_or_none,
 )
 from quilt_hp.models.enums import (
@@ -22,8 +23,6 @@ from quilt_hp.models.enums import (
     RemoteSensorControlMode,
 )
 from quilt_hp.models.qsm import WifiInfo
-
-_ONLINE_THRESHOLD_S = 5 * 60  # 5-minute online detection window
 
 
 @dataclass(slots=True)
@@ -164,19 +163,16 @@ class Controller:
 
     @property
     def is_online(self) -> bool:
-        """True if the Dial has reported its state in the last 5 minutes.
+        """True if the Dial has reported its state within ``const.DEVICE_ONLINE_WINDOW``.
 
         Uses ``ControllerState.updated_ts`` (proto field 15), as the app does
-        (``Controller.isOnline``). Online Dials report state about every 10 seconds; an
-        offline Dial's timestamp stops advancing. A Dial with no state timestamp at all is
-        offline, again as in the app: the server sends an offline Dial with an empty
-        ``state``. (A sparse stream diff without ``state`` keeps the previous timestamp
+        (``Controller.isOnline``). The app allows 5 minutes, but an idle system reports only
+        every 5 minutes, so this allows 11. An offline Dial's timestamp stops advancing. A
+        Dial with no state timestamp at all is offline: the server sends an offline Dial with
+        an empty ``state``. (A sparse stream diff without ``state`` keeps the previous timestamp
         through ``SystemSnapshot.apply_controller``.)
         """
-        if self.state_updated_at is None:
-            return False
-        age = (datetime.now(tz=UTC) - self.state_updated_at).total_seconds()
-        return age < _ONLINE_THRESHOLD_S
+        return reported_recently(self.state_updated_at)
 
     @classmethod
     def from_proto(cls, proto: object, hw_map: dict[str, object] | None = None) -> Controller:

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quilt-hp-python"
-version = "0.6.0"
+version = "0.7.1"
 description = "Async Python client for Quilt mini-split HVAC systems"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -32,7 +32,7 @@ dependencies = [
 cli = [
     "typer>=0.12",
     "rich>=13.0",
-    "textual>=0.80",
+    "textual>=4.0",
 ]
 ble = [
     "bleak>=0.22",

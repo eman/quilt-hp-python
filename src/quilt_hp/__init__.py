@@ -26,7 +26,7 @@ from quilt_hp.tokens import (
     TokenStore,
 )
 
-__version__ = "0.6.0"
+__version__ = "0.7.1"
 
 __all__ = [
     "BluetoothControlClient",

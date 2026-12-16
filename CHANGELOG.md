@@ -2,6 +2,52 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-16
+
+A stream update that arrives late no longer replaces a newer device reading. No upgrade steps.
+
+### Fixed
+- **A late stream update could undo a newer report.** `apply_indoor_unit()` and `apply_controller()`
+  took an update's telemetry even when the snapshot already held a later report, for example from a
+  fetch that overtook it. Older reports are now ignored; settings and controls in the update still
+  apply.
+
+## [0.7.0] - 2026-12-16
+
+Healthy indoor units and Dials no longer show as offline for a moment every 5 minutes, and
+refetching a snapshot no longer undoes newer readings from the stream.
+
+Upgrade notes: a device that stops reporting now takes up to 11 minutes to show as offline (it
+was 5). Existing code gets both fixes without changes.
+
+### Added
+- **`SystemSnapshot.keep_newer_reports(previous)`** — keeps newer indoor unit and Dial reports from
+  another snapshot. `get_snapshot()` applies it automatically (see Fixed); call it yourself only
+  if updates can arrive between `get_snapshot()` returning and you swapping snapshots.
+- `updated_at` on the indoor unit's `presence`, `occupancy`, `conditions`, `hvac_inputs`,
+  `performance_data` and `performance_metrics`. Each is reported independently of `state`.
+- `quilt_hp.const.DEVICE_ONLINE_WINDOW` — how long a device counts as online after its last report.
+
+### Fixed
+- **Healthy devices were briefly reported offline every 5 minutes.** An idle system reports state
+  every 300 s, with reports up to about 8 s old on arrival, but `IndoorUnit.is_online` and
+  `Controller.is_online` allowed only 5 minutes. They now allow 11, so one missed report is
+  tolerated. This also affects `led_on`, `presence_detected` and `effective_occupancy_state`. A
+  device that stops reporting now takes up to 11 minutes to show as offline.
+- **A refetch could undo newer stream updates.** A `get_snapshot()` that overlapped a stream update
+  could return the older device report, and the next one may be 5 minutes away. It now keeps newer
+  reports merged into any snapshot from the same client that is still in use, also after
+  `invalidate_snapshot()`.
+
+## [0.6.1] - 2026-12-14
+
+Bug fixes from a security review of the CLI, TUI and BLE client: `--output json` is valid JSON
+again, names containing `[`/`]` no longer crash or garble the CLI and TUI, and the BLE client
+handles malformed or late replies from a Dial safely. Also adds experimental BLE direct control
+and an address-based partner lookup from app 1.0.34.
+
+Upgrade notes: the `cli` extra now requires `textual>=4.0`.
+
 ### Added
 - **`QuiltClient.list_partner_organizations_for_address(postal_code, country_code)`** — looks up
   certified installer partners by address without needing a system, the address-based counterpart
@@ -32,6 +78,29 @@
 - Protos re-synced from app 1.0.34 (versionCode 278). The cloud gRPC surface is unchanged from
   1.0.33 apart from the partner additions above; the update's other substantive work is the local
   BLE control path now implemented above, and firmware-side changes with no app footprint.
+
+### Fixed
+- **CLI `--output json` could emit invalid JSON.** It was printed through Rich, which soft-wraps
+  long lines (inserting raw newlines inside string values when piped) and strips `[...]` it reads
+  as markup. JSON now goes straight to stdout.
+- **CLI summary output crashed or mangled names containing `[`/`]`.** Room, preset, schedule and
+  device names, error messages and user arguments are now escaped before Rich renders them (a room
+  named e.g. `Den [/]` raised `MarkupError`).
+- **TUI crashed or mangled names containing `[`/`]`.** Dialog titles and questions, the room
+  settings header, boot-error and OTP labels, and every toast notification interpolated room/Dial
+  names or exception text into Textual markup. They now render as plain text.
+- **BLE client hardening** (`BluetoothControlClient`): malformed payloads from a device raise
+  `QuiltBluetoothError` instead of a raw `DecodeError` (and are dropped with a warning inside
+  change notifications); an unknown action result no longer raises `ValueError`; concurrent
+  actions are serialized so responses can't be matched to the wrong request; after an action
+  times out or is cancelled the client refuses further actions until `connect()` resynchronizes
+  (which drops the old link), so a late reply can't be taken as the next action's; `set_fan_speed`
+  rejects a percent outside 0–100 and `set_temperatures` rejects NaN/infinity before writing.
+- **`cli` extra now requires `textual>=4.0`** (was `>=0.80`). The TUI already used
+  `Input(compact=...)` (Textual 4.0) and now uses `notify(markup=...)` (3.1); older releases
+  installed but failed at runtime.
+- **Config directory permissions.** `app_config_dir()` now tightens a pre-existing directory to
+  `0700`; `mkdir(mode=...)` only applied when the directory was newly created.
 
 ## [0.6.0] - 2026-10-06
 
