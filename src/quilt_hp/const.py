@@ -74,6 +74,10 @@ STANDBY_COOL_SENTINEL_C: float = 40.0
 # allows two intervals plus a margin: one missed report is tolerated, two are not.
 DEVICE_ONLINE_WINDOW = timedelta(minutes=11)
 
+# How long one request may take. Keepalive catches a dead connection, but not a server that
+# accepts a request and never answers it. Does not apply to the notifier stream.
+RPC_TIMEOUT_S = 30.0
+
 # gRPC keepalive settings
 GRPC_CHANNEL_OPTIONS: list[tuple[str, int]] = [
     ("grpc.keepalive_time_ms", 30_000),

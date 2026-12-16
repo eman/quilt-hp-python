@@ -11,6 +11,7 @@ from quilt_hp.const import (
     UNSPECIFIED_COOL_SETPOINT_SENTINEL_C,
     UNSPECIFIED_HEAT_SETPOINT_SENTINEL_C,
 )
+from quilt_hp.models._helpers import enum_or, unknown_value
 from quilt_hp.models.enums import (
     ComfortSettingType,
     FanSpeed,
@@ -42,6 +43,8 @@ class ComfortSetting:
     # converting "absent" into an explicit AUTO write.
     fan_speed_mode_raw: int = 0
     fan_speed_percent_raw: float = 0.0
+    unknown_type: int = 0  # wire value of type if not known here, else 0
+    unknown_hvac_mode: int = 0  # wire value of hvac_mode if not known here, else 0
 
     @property
     def has_standby_sentinel_setpoints(self) -> bool:
@@ -82,13 +85,17 @@ class ComfortSetting:
             system_id=proto.header.system_id,  # type: ignore[attr-defined]
             space_id=proto.relationships.space_id,  # type: ignore[attr-defined]
             name=a.name,
-            type=ComfortSettingType(a.type),
-            hvac_mode=HVACMode(a.hvac_mode),
+            type=enum_or(ComfortSettingType, a.type, ComfortSettingType.UNSPECIFIED),
+            hvac_mode=enum_or(HVACMode, a.hvac_mode, HVACMode.UNSPECIFIED),
             heating_setpoint_c=a.heating_temperature_setpoint_c,
             cooling_setpoint_c=a.cooling_temperature_setpoint_c,
             fan_speed=FanSpeed.from_wire(a.fan_speed_mode, a.fan_speed_percent),
+            unknown_type=unknown_value(ComfortSettingType, a.type),
+            unknown_hvac_mode=unknown_value(HVACMode, a.hvac_mode),
             fan_speed_mode_raw=a.fan_speed_mode,
             fan_speed_percent_raw=a.fan_speed_percent,
-            louver_mode=LouverMode(a.louver_mode) if a.louver_mode else LouverMode.UNSPECIFIED,
+            louver_mode=enum_or(LouverMode, a.louver_mode, LouverMode.UNSPECIFIED)
+            if a.louver_mode
+            else LouverMode.UNSPECIFIED,
             louver_fixed_position=a.louver_fixed_position,
         )

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from quilt_hp.const import EMPTY_COMFORT_SETTING_ID_SENTINEL, UNKNOWN_SCHEDULE_SORT_ORDER_SENTINEL
+from quilt_hp.models._helpers import enum_or, unknown_value
 from quilt_hp.models.enums import HVACMode
 
 _WEEKDAY_NAMES = {
@@ -29,6 +30,7 @@ class ScheduleEvent:
     heating_setpoint_c: float
     cooling_setpoint_c: float
     precondition: bool
+    unknown_hvac_mode: int = 0  # wire value of hvac_mode if not known here, else 0
 
     @property
     def start_time(self) -> str:
@@ -62,10 +64,11 @@ class ScheduleDay:
             ScheduleEvent(
                 start_s=ev.start_s,
                 comfort_setting_id=ev.comfort_setting_id,
-                hvac_mode=HVACMode(ev.hvac_mode),
+                hvac_mode=enum_or(HVACMode, ev.hvac_mode, HVACMode.UNSPECIFIED),
                 heating_setpoint_c=ev.heating_temperature_setpoint_c,
                 cooling_setpoint_c=ev.cooling_temperature_setpoint_c,
                 precondition=ev.precondition,
+                unknown_hvac_mode=unknown_value(HVACMode, ev.hvac_mode),
             )
             for ev in sorted(proto.events, key=lambda e: e.start_s)  # type: ignore[attr-defined]
         ]

@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 
-from quilt_hp.models._helpers import lookup_hardware, present_submsg, timestamp_or_none
+from quilt_hp.models._helpers import (
+    enum_or,
+    lookup_hardware,
+    present_submsg,
+    timestamp_or_none,
+    unknown_value,
+)
 from quilt_hp.models.enums import HVACState
 
 
@@ -43,6 +49,7 @@ class OutdoorUnit:
     """``OutdoorUnitHardware.production_ts``."""
     created_at: datetime | None = None
     """When this outdoor unit was added to the system."""
+    unknown_hvac_state: int = 0  # wire value of hvac_state if not known here, else 0
 
     @classmethod
     def from_proto(cls, proto: object, hw_map: dict[str, object] | None = None) -> OutdoorUnit:
@@ -66,16 +73,14 @@ class OutdoorUnit:
             )
 
         st = cast("Any", present_submsg(proto, "state"))
-        try:
-            hvac_state = HVACState(st.hvac_state) if st is not None else HVACState.UNSPECIFIED
-        except ValueError:
-            hvac_state = HVACState.UNSPECIFIED
+        raw_state = st.hvac_state if st is not None else 0
 
         return cls(
             id=cast("Any", proto).header.object_id,
             system_id=cast("Any", proto).header.system_id,
             space_id=rel.space_id if rel is not None else "",
-            hvac_state=hvac_state,
+            hvac_state=enum_or(HVACState, raw_state, HVACState.UNSPECIFIED),
+            unknown_hvac_state=unknown_value(HVACState, raw_state),
             model_sku=(cast("Any", hw).attributes.model_sku or None) if hw else None,
             serial_number=(cast("Any", hw).attributes.serial_number or None) if hw else None,
             firmware_version=(cast("Any", hw).attributes.firmware_version or None) if hw else None,

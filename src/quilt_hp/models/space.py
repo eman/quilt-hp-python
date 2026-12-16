@@ -12,7 +12,7 @@ from quilt_hp.const import (
     STANDBY_COOL_SENTINEL_C,
     STANDBY_HEAT_SENTINEL_C,
 )
-from quilt_hp.models._helpers import present_submsg, timestamp_or_none
+from quilt_hp.models._helpers import enum_or, present_submsg, timestamp_or_none, unknown_value
 from quilt_hp.models.enums import (
     BoostMode,
     ComfortSettingOverride,
@@ -37,6 +37,8 @@ class SpaceSettings:
     unoccupied_timeout_s: float  # seconds of no-presence before "away"; default 1200s
     safety_heating: SafetyHeatingMode
     hvac_controller_type: HvacControllerType = HvacControllerType.UNSPECIFIED
+    unknown_occupancy_mode: int = 0  # wire value of occupancy_mode if not known here, else 0
+    unknown_safety_heating: int = 0  # wire value of safety_heating if not known here, else 0
 
 
 @dataclass(slots=True)
@@ -70,6 +72,7 @@ class SpaceControls:
     comfort_setting_id: str
     comfort_setting_override: ComfortSettingOverride
     boost_mode: BoostMode = BoostMode.UNSPECIFIED
+    unknown_hvac_mode: int = 0  # wire value of hvac_mode if not known here, else 0
 
     def display_setpoint_str(self, use_f: bool = False) -> str:
         """Human-readable setpoint string respecting °C/°F preference."""
@@ -255,11 +258,17 @@ def _space_from_proto(proto: object) -> Space:
         settings = SpaceSettings(
             name=sg.name,
             timezone=sg.timezone,
-            occupancy_mode=OccupancyMode(sg.occupancy),
+            unknown_occupancy_mode=unknown_value(OccupancyMode, sg.occupancy),
+            unknown_safety_heating=unknown_value(SafetyHeatingMode, sg.safety_heating),
+            occupancy_mode=enum_or(OccupancyMode, sg.occupancy, OccupancyMode.UNSPECIFIED),
             occupied_timeout_s=sg.occupied_timeout_s,
             unoccupied_timeout_s=sg.unoccupied_timeout_s,
-            safety_heating=SafetyHeatingMode(sg.safety_heating),
-            hvac_controller_type=HvacControllerType(sg.hvac_controller_type),
+            safety_heating=enum_or(
+                SafetyHeatingMode, sg.safety_heating, SafetyHeatingMode.UNSPECIFIED
+            ),
+            hvac_controller_type=enum_or(
+                HvacControllerType, sg.hvac_controller_type, HvacControllerType.UNSPECIFIED
+            ),
         )
     else:
         settings = SpaceSettings(
@@ -274,13 +283,18 @@ def _space_from_proto(proto: object) -> Space:
     c = cast("Any", present_submsg(p, "controls"))
     if c is not None:
         controls = SpaceControls(
-            hvac_mode=HVACMode(c.hvac_mode),
+            hvac_mode=enum_or(HVACMode, c.hvac_mode, HVACMode.UNSPECIFIED),
+            unknown_hvac_mode=unknown_value(HVACMode, c.hvac_mode),
             temperature_setpoint_c=c.temperature_setpoint_c,
             cooling_setpoint_c=c.cooling_temperature_setpoint_c,
             heating_setpoint_c=c.heating_temperature_setpoint_c,
             comfort_setting_id=c.comfort_setting_id_string,
-            comfort_setting_override=ComfortSettingOverride(c.comfort_setting_override),
-            boost_mode=BoostMode(c.boost_mode),
+            comfort_setting_override=enum_or(
+                ComfortSettingOverride,
+                c.comfort_setting_override,
+                ComfortSettingOverride.UNSPECIFIED,
+            ),
+            boost_mode=enum_or(BoostMode, c.boost_mode, BoostMode.UNSPECIFIED),
         )
     else:
         controls = SpaceControls(
@@ -296,7 +310,7 @@ def _space_from_proto(proto: object) -> Space:
     if st is not None:
         state = SpaceState(
             ambient_temperature_c=st.ambient_temperature_c,
-            hvac_state=HVACState(st.hvac_state),
+            hvac_state=enum_or(HVACState, st.hvac_state, HVACState.UNSPECIFIED),
             setpoint_c=st.temperature_setpoint_c,
             comfort_setting_id=st.comfort_setting_id,
         )
@@ -311,10 +325,7 @@ def _space_from_proto(proto: object) -> Space:
     occ = cast("Any", present_submsg(p, "occupancy"))
     occupancy = None
     if occ is not None:
-        try:
-            occupancy_state = OccupancyState(occ.occupancy_state)
-        except ValueError:
-            occupancy_state = OccupancyState.UNSPECIFIED
+        occupancy_state = enum_or(OccupancyState, occ.occupancy_state, OccupancyState.UNSPECIFIED)
         occupancy = SpaceOccupancy(
             occupancy_state=occupancy_state,
             updated_at=timestamp_or_none(getattr(occ, "updated_ts", None)),

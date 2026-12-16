@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, NamedTuple, cast
 
-from quilt_hp.models._helpers import present_submsg, timestamp_or_none
+from quilt_hp.models._helpers import enum_or, present_submsg, timestamp_or_none, unknown_value
 from quilt_hp.models.enums import RemoteSensorControlMode
 
 
@@ -51,7 +51,16 @@ def _parse_control_mode(proto: object) -> RemoteSensorControlMode:
     controls = cast("Any", present_submsg(proto, "controls"))
     if controls is None:
         return RemoteSensorControlMode.UNSPECIFIED
-    return RemoteSensorControlMode(controls.control_mode)
+    return enum_or(
+        RemoteSensorControlMode, controls.control_mode, RemoteSensorControlMode.UNSPECIFIED
+    )
+
+
+def _parse_unknown_control_mode(proto: object) -> int:
+    controls = cast("Any", present_submsg(proto, "controls"))
+    if controls is None:
+        return 0
+    return unknown_value(RemoteSensorControlMode, controls.control_mode)
 
 
 def _parse_mac(proto: object) -> str | None:
@@ -81,6 +90,7 @@ class RemoteSensor:
     """
     sequence_number: int | None = None
     """The sensor's report counter (``RemoteSensorState.sequence_number``); None when not reported."""
+    unknown_control_mode: int = 0  # wire value of control_mode if not known here, else 0
 
     @classmethod
     def from_proto(cls, proto: object) -> RemoteSensor:
@@ -96,6 +106,7 @@ class RemoteSensor:
             battery_level_percent=st.battery_level_percent,
             signal_level_dbm=st.signal_level_dbm,
             control_mode=_parse_control_mode(proto),
+            unknown_control_mode=_parse_unknown_control_mode(proto),
             measurement_changed_at=st.measurement_changed_at,
             sequence_number=st.sequence_number,
         )
@@ -126,6 +137,7 @@ class ControllerRemoteSensor:
     """
     sequence_number: int | None = None
     """The sensor's report counter (``RemoteSensorState.sequence_number``); None when not reported."""
+    unknown_control_mode: int = 0  # wire value of control_mode if not known here, else 0
 
     @classmethod
     def from_proto(cls, proto: object) -> ControllerRemoteSensor:
@@ -141,6 +153,7 @@ class ControllerRemoteSensor:
             battery_level_percent=st.battery_level_percent,
             signal_level_dbm=st.signal_level_dbm,
             control_mode=_parse_control_mode(proto),
+            unknown_control_mode=_parse_unknown_control_mode(proto),
             measurement_changed_at=st.measurement_changed_at,
             sequence_number=st.sequence_number,
         )

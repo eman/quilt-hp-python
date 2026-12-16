@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+### Fixed
+- **A value this version doesn't know no longer breaks parsing.** A new mode or state number from
+  the server raised `ValueError`, which failed the whole `get_snapshot()` and lost stream updates.
+  It now reads as `UNSPECIFIED`. Where the library writes the setting back (for example changing
+  only a room's setpoint), it sends the original number, kept in new `unknown_*` fields such as
+  `SpaceControls.unknown_hvac_mode`, so an unknown mode isn't erased.
+- **Requests now time out after 30 seconds** (`const.RPC_TIMEOUT_S`) with `QuiltConnectionError`,
+  instead of waiting forever for a server that never answers. A write that times out may still have
+  been applied. The notifier stream is not affected.
+- **A Dial sent with an empty `state` no longer reads 0 °C.** That means it is offline, so its
+  readings are now `None` rather than 0, and a stream update like that marks the Dial offline
+  (`Controller.state_empty`) instead of keeping the previous report time.
+- **A partial stream update no longer resets mesh details.** Visible and expected device counts,
+  reason and last session change on `Controller` and `QuiltSmartModule` went to 0 when an update
+  left them out. They are `None` when never reported.
+
 ## [0.7.2] - 2026-12-16
 
 Adds the fields introduced by Quilt app 1.0.35. No upgrade steps.

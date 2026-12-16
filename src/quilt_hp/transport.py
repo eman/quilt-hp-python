@@ -12,6 +12,7 @@ import grpc.aio
 from quilt_hp.const import (
     APP_VERSION,
     GRPC_CHANNEL_OPTIONS,
+    RPC_TIMEOUT_S,
     Environment,
     grpc_host,
 )
@@ -65,7 +66,9 @@ class _AuthInterceptor(
         ]
 
     def _patch(
-        self, client_call_details: grpc.aio.ClientCallDetails
+        self,
+        client_call_details: grpc.aio.ClientCallDetails,
+        default_timeout: float | None = None,
     ) -> grpc.aio.ClientCallDetails:
         existing = list(client_call_details.metadata or [])
         # Never duplicate keys: explicit per-call metadata (e.g. the notifier
@@ -77,7 +80,11 @@ class _AuthInterceptor(
         ]
         return grpc.aio.ClientCallDetails(
             method=client_call_details.method,
-            timeout=client_call_details.timeout,
+            timeout=(
+                client_call_details.timeout
+                if client_call_details.timeout is not None
+                else default_timeout
+            ),
             metadata=patched,
             credentials=client_call_details.credentials,
             wait_for_ready=client_call_details.wait_for_ready,
@@ -107,7 +114,7 @@ class _AuthInterceptor(
                 or the credentials are otherwise invalid.
         """
         await self._refresh()
-        call = await continuation(self._patch(client_call_details), request)
+        call = await continuation(self._patch(client_call_details, RPC_TIMEOUT_S), request)
         try:
             return await cast("Awaitable[object]", call)
         except grpc.aio.AioRpcError as exc:
@@ -130,7 +137,7 @@ class _AuthInterceptor(
         # RPC result (and any AioRpcError) surfaces when the call itself is
         # awaited.  The call must be awaited here for UNAUTHENTICATED retry
         # to work — returning the un-awaited call would make this dead code.
-        call = await continuation(self._patch(client_call_details), request)
+        call = await continuation(self._patch(client_call_details, RPC_TIMEOUT_S), request)
         try:
             return await cast("Awaitable[object]", call)
         except grpc.aio.AioRpcError as exc:

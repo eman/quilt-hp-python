@@ -19,7 +19,6 @@ from quilt_hp.models.enums import (
     HVACMode,
     HVACState,
     LightState,
-    LocalCommsHealthStatus,
     LouverMode,
     RemoteSensorControlMode,
 )
@@ -56,6 +55,15 @@ _CONTROLLER_STATE_FIELDS = (
     "main_board_temperature_c",
     "power_board_temperature_c",
     "accelerometer_raw",
+)
+
+# Everything parsed from the local_comms_health sub-message (Dials and Smart Modules).
+_LOCAL_COMMS_FIELDS = (
+    "local_comms_health",
+    "local_comms_visible_devices",
+    "local_comms_expected_devices",
+    "local_comms_reason",
+    "local_comms_last_session_change",
 )
 
 # Indoor unit telemetry, each with its own ``updated_at``: they are reported independently
@@ -355,7 +363,8 @@ class SystemSnapshot:
                 # is real
                 if (
                     space.controls.hvac_mode == HVACMode.UNSPECIFIED
-                    and s.controls.hvac_mode != HVACMode.UNSPECIFIED
+                    and not space.controls.unknown_hvac_mode
+                    and (s.controls.hvac_mode or s.controls.unknown_hvac_mode)
                 ):
                     updates["controls"] = s.controls
                     # enrich_space resolved the diff's (empty) comfort setting
@@ -443,6 +452,9 @@ class SystemSnapshot:
                 if (
                     idu.controls.fan_speed_mode_raw == 0
                     and idu.controls.louver_mode == LouverMode.UNSPECIFIED
+                    and not idu.controls.unknown_louver_mode
+                    and not idu.controls.unknown_led_animation
+                    and not idu.controls.unknown_led_state
                     and idu.controls.led_color_code == 0
                     and idu.controls.led_state == LightState.UNSPECIFIED
                     and idu.controls.led_brightness == 0.0
@@ -495,8 +507,9 @@ class SystemSnapshot:
             if u.id == odu.id:
                 updates: dict[str, Any] = {}
                 # Preserve hvac_state when stream diff has a default-zero state
-                if odu.hvac_state == HVACState.UNSPECIFIED and u.hvac_state:
+                if odu.hvac_state == HVACState.UNSPECIFIED and not odu.unknown_hvac_state:
                     updates["hvac_state"] = u.hvac_state
+                    updates["unknown_hvac_state"] = u.unknown_hvac_state
                 # Preserve identity/link fields absent from a sparse diff
                 if not odu.space_id and u.space_id:
                     updates["space_id"] = u.space_id
@@ -549,23 +562,21 @@ class SystemSnapshot:
                     updates["space_id"] = c.space_id
                 if not ctrl.system_id and c.system_id:
                     updates["system_id"] = c.system_id
-                # state absent from diff: temperatures parse to None — preserve
-                # the last real readings (calibrated_ambient_c is the primary
-                # display value).
-                if ctrl.calibrated_ambient_c is None and c.calibrated_ambient_c is not None:
-                    updates["calibrated_ambient_c"] = c.calibrated_ambient_c
-                if ctrl.raw_thermistor_c is None and c.raw_thermistor_c is not None:
-                    updates["raw_thermistor_c"] = c.raw_thermistor_c
-                if ctrl.pcb_temperature_a_c is None and c.pcb_temperature_a_c is not None:
-                    updates["pcb_temperature_a_c"] = c.pcb_temperature_a_c
-                if ctrl.pcb_temperature_b_c is None and c.pcb_temperature_b_c is not None:
-                    updates["pcb_temperature_b_c"] = c.pcb_temperature_b_c
-                if ctrl.state_updated_at is None and c.state_updated_at is not None:
-                    updates["state_updated_at"] = c.state_updated_at
-                if ctrl.screen_brightness is None and c.screen_brightness is not None:
-                    # state absent from the diff: keep every display/radar/light field
-                    for name in _CONTROLLER_STATE_FIELDS:
-                        updates[name] = getattr(c, name)
+                # state absent from the diff: keep the last reading. An empty state is different:
+                # the Dial went offline, so its old readings and timestamp must go.
+                if not ctrl.state_empty:
+                    for name in (
+                        "calibrated_ambient_c",
+                        "raw_thermistor_c",
+                        "pcb_temperature_a_c",
+                        "pcb_temperature_b_c",
+                        "state_updated_at",
+                    ):
+                        if getattr(ctrl, name) is None and getattr(c, name) is not None:
+                            updates[name] = getattr(c, name)
+                    if ctrl.screen_brightness is None and c.screen_brightness is not None:
+                        for name in _CONTROLLER_STATE_FIELDS:
+                            updates[name] = getattr(c, name)
                 if ctrl.software_update_info_id is None and c.software_update_info_id:
                     updates["software_update_info_id"] = c.software_update_info_id
                 if ctrl.firmware_update_info_id is None and c.firmware_update_info_id:
@@ -585,14 +596,14 @@ class SystemSnapshot:
                         updates[name] = getattr(c, name)
                 if (
                     ctrl.remote_sensor_mode == RemoteSensorControlMode.UNSPECIFIED
-                    and c.remote_sensor_mode != RemoteSensorControlMode.UNSPECIFIED
+                    and not ctrl.unknown_remote_sensor_mode
                 ):
                     updates["remote_sensor_mode"] = c.remote_sensor_mode
-                if (
-                    ctrl.local_comms_health == LocalCommsHealthStatus.UNSPECIFIED
-                    and c.local_comms_health != LocalCommsHealthStatus.UNSPECIFIED
-                ):
-                    updates["local_comms_health"] = c.local_comms_health
+                    updates["unknown_remote_sensor_mode"] = c.unknown_remote_sensor_mode
+                if ctrl.local_comms_visible_devices is None:
+                    # local_comms_health absent from the diff: keep the whole report
+                    for name in _LOCAL_COMMS_FIELDS:
+                        updates[name] = getattr(c, name)
                 # Hardware fields are never in stream diffs — always preserve
                 # from snapshot. Preserve each independently: model_sku may be
                 # absent while serial or firmware are present.
@@ -637,11 +648,10 @@ class SystemSnapshot:
                     updates["ap_wifi"] = q.ap_wifi
                 if qsm.p2p_wifi is None and q.p2p_wifi is not None:
                     updates["p2p_wifi"] = q.p2p_wifi
-                if (
-                    qsm.local_comms_health == LocalCommsHealthStatus.UNSPECIFIED
-                    and q.local_comms_health != LocalCommsHealthStatus.UNSPECIFIED
-                ):
-                    updates["local_comms_health"] = q.local_comms_health
+                if qsm.local_comms_visible_devices is None:
+                    # local_comms_health absent from the diff: keep the whole report
+                    for name in _LOCAL_COMMS_FIELDS:
+                        updates[name] = getattr(q, name)
                 if qsm.created_at is None and q.created_at is not None:
                     updates["created_at"] = q.created_at
                 if updates:
@@ -672,9 +682,10 @@ class SystemSnapshot:
                 # controls absent: control_mode defaults to UNSPECIFIED.
                 if (
                     rs.control_mode == RemoteSensorControlMode.UNSPECIFIED
-                    and r.control_mode != RemoteSensorControlMode.UNSPECIFIED
+                    and not rs.unknown_control_mode
                 ):
                     updates["control_mode"] = r.control_mode
+                    updates["unknown_control_mode"] = r.unknown_control_mode
                 # state absent: all sensor readings become None
                 if rs.ambient_temperature_c is None and r.ambient_temperature_c is not None:
                     updates["ambient_temperature_c"] = r.ambient_temperature_c
@@ -711,9 +722,10 @@ class SystemSnapshot:
                     updates["mac"] = r.mac
                 if (
                     crs.control_mode == RemoteSensorControlMode.UNSPECIFIED
-                    and r.control_mode != RemoteSensorControlMode.UNSPECIFIED
+                    and not crs.unknown_control_mode
                 ):
                     updates["control_mode"] = r.control_mode
+                    updates["unknown_control_mode"] = r.unknown_control_mode
                 if crs.ambient_temperature_c is None and r.ambient_temperature_c is not None:
                     updates["ambient_temperature_c"] = r.ambient_temperature_c
                 if crs.humidity_percent is None and r.humidity_percent is not None:

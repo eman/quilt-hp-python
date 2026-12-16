@@ -186,6 +186,7 @@ class QuiltSmartModule:
             return info if info.reported else None  # keeps DISCONNECTED, SCANNING, …
 
         rel = cast("Any", present_submsg(proto, "relationships"))
+        lc = present_submsg(proto, "local_comms_health")
         return cls(
             id=p.header.object_id,
             created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
@@ -201,19 +202,17 @@ class QuiltSmartModule:
             firmware_update_info_id=(
                 (rel.firmware_update_info_id or None) if rel is not None else None
             ),
-            local_comms_health=LocalCommsHealthStatus(
-                getattr(getattr(proto, "local_comms_health", None), "status", 0)
+            local_comms_health=enum_or(
+                LocalCommsHealthStatus,
+                getattr(lc, "status", 0),
+                LocalCommsHealthStatus.UNSPECIFIED,
             ),
-            local_comms_visible_devices=getattr(
-                getattr(proto, "local_comms_health", None), "visible_devices_count", None
+            local_comms_visible_devices=getattr(lc, "visible_devices_count", None),
+            local_comms_expected_devices=getattr(lc, "expected_devices_count", None),
+            local_comms_reason=enum_or(
+                LocalCommsHealthReason,
+                getattr(lc, "reason", 0),
+                LocalCommsHealthReason.UNSPECIFIED,
             ),
-            local_comms_expected_devices=getattr(
-                getattr(proto, "local_comms_health", None), "expected_devices_count", None
-            ),
-            local_comms_reason=LocalCommsHealthReason(
-                getattr(getattr(proto, "local_comms_health", None), "reason", 0)
-            ),
-            local_comms_last_session_change=local_comms_last_session_change(
-                getattr(proto, "local_comms_health", None)
-            ),
+            local_comms_last_session_change=local_comms_last_session_change(lc),
         )
