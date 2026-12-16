@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -59,7 +58,8 @@ _CONTROLLER_STATE_FIELDS = (
     "accelerometer_raw",
 )
 
-# Device telemetry that SystemSnapshot.keep_newer_reports carries over as one set.
+# Indoor unit telemetry, each with its own ``updated_at``: they are reported independently
+# (presence, for example, can be hours older or newer than ``state``).
 _IDU_REPORT_FIELDS = (
     "state",
     "hvac_inputs",
@@ -71,6 +71,7 @@ _IDU_REPORT_FIELDS = (
     "climate",
     "test_state",
 )
+# Dial telemetry, all from ControllerState and dated by ``state_updated_at``.
 _CONTROLLER_REPORT_FIELDS = (
     "state_updated_at",
     "raw_thermistor_c",
@@ -82,14 +83,8 @@ _CONTROLLER_REPORT_FIELDS = (
 
 
 def _is_newer(previous: datetime | None, current: datetime | None) -> bool:
-    """True if ``previous`` is the later report. No current report means offline: not newer."""
+    """True if ``previous`` is the later report; False if either has no timestamp."""
     return previous is not None and current is not None and previous > current
-
-
-def _with_reports[T: (IndoorUnit, Controller)](current: T, previous: T, names: Sequence[str]) -> T:
-    """``current`` with the named fields from ``previous``, except those it lacks (None)."""
-    values = {name: getattr(previous, name) for name in names}
-    return replace(current, **{k: v for k, v in values.items() if v is not None})
 
 
 @dataclass(slots=True)
@@ -291,24 +286,37 @@ class SystemSnapshot:
             current = fresh
 
         Pass the snapshot that is current *after* the fetch, so updates that arrived during
-        it count. Only indoor unit and Dial telemetry is carried over, for each device whose
-        previous state timestamp is later. Controls, settings and the set of devices always
-        come from this snapshot, as does a device it reports with no state (offline).
+        it count. Only indoor unit and Dial telemetry is carried over. An indoor unit's reports
+        (state, presence, occupancy, …) are compared one by one, each by its own timestamp.
+        Controls, settings and the set of devices always come from this snapshot, as does a
+        device it reports with no state (offline).
         """
         if previous is self:
             return
         old_idus = {u.id: u for u in previous.indoor_units}
         for i, idu in enumerate(self.indoor_units):
             old = old_idus.get(idu.id)
-            if old is not None and _is_newer(old.state.updated_at, idu.state.updated_at):
-                self.indoor_units[i] = _with_reports(idu, old, _IDU_REPORT_FIELDS)
+            if old is None or idu.state.updated_at is None:
+                continue
+            newer = {
+                name: getattr(old, name)
+                for name in _IDU_REPORT_FIELDS
+                if _is_newer(
+                    getattr(getattr(old, name), "updated_at", None),
+                    getattr(getattr(idu, name), "updated_at", None),
+                )
+            }
+            if newer:
+                self.indoor_units[i] = replace(idu, **newer)
         old_dials = {c.id: c for c in previous.controllers}
         for i, ctrl in enumerate(self.controllers):
             old_dial = old_dials.get(ctrl.id)
             if old_dial is not None and _is_newer(
                 old_dial.state_updated_at, ctrl.state_updated_at
             ):
-                self.controllers[i] = _with_reports(ctrl, old_dial, _CONTROLLER_REPORT_FIELDS)
+                self.controllers[i] = replace(
+                    ctrl, **{name: getattr(old_dial, name) for name in _CONTROLLER_REPORT_FIELDS}
+                )
 
     def apply_space(self, space: Space) -> Space:
         """Enrich and patch a stream-updated Space into the snapshot.

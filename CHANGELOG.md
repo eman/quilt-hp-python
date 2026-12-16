@@ -6,6 +6,8 @@
 - **`SystemSnapshot.keep_newer_reports(previous)`** — keeps newer indoor unit and Dial reports from
   another snapshot. `get_snapshot()` applies it automatically (see Fixed); call it yourself only
   if updates can arrive between `get_snapshot()` returning and you swapping snapshots.
+- `updated_at` on the indoor unit's `presence`, `occupancy`, `conditions`, `hvac_inputs`,
+  `performance_data` and `performance_metrics`. Each is reported independently of `state`.
 - `quilt_hp.const.DEVICE_ONLINE_WINDOW` — how long a device counts as online after its last report.
 
 ### Fixed

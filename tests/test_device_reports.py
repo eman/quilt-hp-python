@@ -29,6 +29,7 @@ def _idu(
         ),
     )
     if at is not None:
+        proto.presence.updated_ts.FromDatetime(at)
         proto.state.ambient_temperature_c = temp
         proto.state.updated_ts.FromDatetime(at)
     return IndoorUnit.from_proto(proto)
@@ -121,6 +122,41 @@ def test_refetch_decides_which_devices_exist_and_are_offline() -> None:
     assert empty.controllers == []
 
 
+_REPORTS = (
+    "state",
+    "hvac_inputs",
+    "conditions",
+    "performance_data",
+    "performance_metrics",
+    "presence",
+    "occupancy",
+    "climate_state",
+    "test_state",
+)
+
+
+def _idu_reports(times: dict[str, datetime]) -> IndoorUnit:
+    proto = hds.IndoorUnit(header=hds.EntityMetadata(object_id="idu-1", system_id="sys-1"))
+    for name in _REPORTS:
+        getattr(proto, name).updated_ts.FromDatetime(times.get(name, T0))
+    return IndoorUnit.from_proto(proto)
+
+
+@pytest.mark.parametrize("report", _REPORTS)
+def test_each_indoor_unit_report_is_compared_by_its_own_timestamp(report: str) -> None:
+    """Reports have independent ages: one being newer says nothing about the others."""
+    later, attr = T0 + timedelta(seconds=60), report.removesuffix("_state")
+    attr = "test_state" if report == "test_state" else attr
+    times = {name: later for name in _REPORTS if name != report}
+
+    fresh = _snapshot([_idu_reports(times)], [])  # everything newer except `report`
+    fresh.keep_newer_reports(_snapshot([_idu_reports({report: later})], []))
+    idu = fresh.indoor_units[0]
+    assert getattr(idu, attr).updated_at == later  # kept from the previous snapshot
+    for name in ("state", "presence", "occupancy", "climate", "test_state"):
+        assert getattr(idu, name).updated_at == later  # none replaced by an older one
+
+
 @pytest.mark.parametrize("ttl_s", [0, 300])
 async def test_client_refetch_keeps_updates_merged_during_the_fetch(ttl_s: float) -> None:
     """The flow of the Home Assistant integration: invalidate, then refetch."""
@@ -155,7 +191,8 @@ async def test_client_does_not_mix_reports_between_systems() -> None:
     client = QuiltClient("user@example.com")
     client._hds = service = AsyncMock()
     service.get_system.return_value = _snapshot([_idu(T0 + timedelta(seconds=300), 23.0)], [])
-    await client.get_snapshot("sys-1")
+    first = await client.get_snapshot("sys-1")  # held: the client keeps only weak references
     service.get_system.return_value = _snapshot([_idu(T0, 20.0)], [])
     other = await client.get_snapshot("sys-2")
+    assert first.indoor_units[0].state.ambient_temperature_c == 23.0
     assert other.indoor_units[0].state.ambient_temperature_c == 20.0

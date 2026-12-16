@@ -191,7 +191,9 @@ snapshot.apply_software_update_info(info)
 
 A refetch can overlap a stream update and return the older device report. `get_snapshot()` keeps
 newer indoor unit and Dial telemetry merged into any snapshot from the same client that you still hold;
-everything else comes from the fresh snapshot. If updates arrive between `get_snapshot()` returning and you
+each of an indoor unit's reports
+(state, presence, occupancy, …) is compared by its own `updated_at`. Everything else comes from the fresh
+snapshot. If updates arrive between `get_snapshot()` returning and you
 replacing your current snapshot, call `fresh.keep_newer_reports(current)` just before the swap.
 
 ---
@@ -425,10 +427,12 @@ rather than the room's controls.
 class IndoorUnitPresence:
     sensor0_presence: Presence  # radar detection channel 0
     sensor1_presence: Presence  # radar detection channel 1
+    updated_at: datetime | None
 
 @dataclass
 class IndoorUnitOccupancy:
     occupancy_state: int  # OccupancyState proto value
+    updated_at: datetime | None
 ```
 
 Occupancy data comes in three tiers — don't treat them as interchangeable:
