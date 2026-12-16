@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+### Added
+- **`SystemSnapshot.keep_newer_reports(previous)`** — keeps newer indoor unit and Dial reports from
+  another snapshot. `get_snapshot()` applies it automatically (see Fixed); call it yourself only
+  if updates can arrive between `get_snapshot()` returning and you swapping snapshots.
+- `updated_at` on the indoor unit's `presence`, `occupancy`, `conditions`, `hvac_inputs`,
+  `performance_data` and `performance_metrics`. Each is reported independently of `state`.
+- `quilt_hp.const.DEVICE_ONLINE_WINDOW` — how long a device counts as online after its last report.
+
+### Fixed
+- **Healthy devices were briefly reported offline every 5 minutes.** An idle system reports state
+  every 300 s, with reports up to about 8 s old on arrival, but `IndoorUnit.is_online` and
+  `Controller.is_online` allowed only 5 minutes. They now allow 11, so one missed report is
+  tolerated. This also affects `led_on`, `presence_detected` and `effective_occupancy_state`. A
+  device that stops reporting now takes up to 11 minutes to show as offline.
+- **A refetch could undo newer stream updates.** A `get_snapshot()` that overlapped a stream update
+  could return the older device report, and the next one may be 5 minutes away. It now keeps newer
+  reports merged into any snapshot from the same client that is still in use, also after
+  `invalidate_snapshot()`.
+
 ## [0.6.1] - 2026-12-14
 
 Bug fixes from a security review of the CLI, TUI and BLE client: `--output json` is valid JSON

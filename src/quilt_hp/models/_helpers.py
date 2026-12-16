@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from enum import IntEnum
 
-from quilt_hp.const import PROTO_TIMESTAMP_UNSET_SECONDS
+from quilt_hp.const import DEVICE_ONLINE_WINDOW, PROTO_TIMESTAMP_UNSET_SECONDS
 
 
 def enum_or[E: IntEnum](cls: type[E], value: int, default: E) -> E:
@@ -60,6 +60,14 @@ def timestamp_or_none(ts: object) -> datetime | None:
     if seconds == PROTO_TIMESTAMP_UNSET_SECONDS:
         return None
     return datetime.fromtimestamp(seconds, tz=UTC)
+
+
+def reported_recently(updated_at: datetime | None) -> bool:
+    """True if a device's last state report is within ``DEVICE_ONLINE_WINDOW``.
+
+    A device with no report timestamp at all is offline.
+    """
+    return updated_at is not None and datetime.now(tz=UTC) - updated_at < DEVICE_ONLINE_WINDOW
 
 
 def _id_variant_keys(raw: str) -> tuple[str, ...]:
