@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+Healthy indoor units and Dials no longer show as offline for a moment every 5 minutes, and
+refetching a snapshot no longer undoes newer readings from the stream.
+
+Upgrade notes: a device that stops reporting now takes up to 11 minutes to show as offline (it
+was 5). Existing code gets both fixes without changes.
+
 ### Added
 - **`SystemSnapshot.keep_newer_reports(previous)`** — keeps newer indoor unit and Dial reports from
   another snapshot. `get_snapshot()` applies it automatically (see Fixed); call it yourself only
