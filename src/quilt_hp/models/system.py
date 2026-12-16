@@ -87,6 +87,25 @@ def _is_newer(previous: datetime | None, current: datetime | None) -> bool:
     return previous is not None and current is not None and previous > current
 
 
+def _newer_idu_reports(previous: IndoorUnit, current: IndoorUnit) -> dict[str, Any]:
+    """The reports in ``previous`` that are later than their counterparts in ``current``."""
+    return {
+        name: getattr(previous, name)
+        for name in _IDU_REPORT_FIELDS
+        if _is_newer(
+            getattr(getattr(previous, name), "updated_at", None),
+            getattr(getattr(current, name), "updated_at", None),
+        )
+    }
+
+
+def _newer_controller_reports(previous: Controller, current: Controller) -> dict[str, Any]:
+    """``previous``'s Dial telemetry if it is later than that in ``current``, else nothing."""
+    if not _is_newer(previous.state_updated_at, current.state_updated_at):
+        return {}
+    return {name: getattr(previous, name) for name in _CONTROLLER_REPORT_FIELDS}
+
+
 @dataclass(slots=True)
 class Location:
     """A Quilt location with global settings like schedule execution state."""
@@ -298,25 +317,13 @@ class SystemSnapshot:
             old = old_idus.get(idu.id)
             if old is None or idu.state.updated_at is None:
                 continue
-            newer = {
-                name: getattr(old, name)
-                for name in _IDU_REPORT_FIELDS
-                if _is_newer(
-                    getattr(getattr(old, name), "updated_at", None),
-                    getattr(getattr(idu, name), "updated_at", None),
-                )
-            }
-            if newer:
+            if newer := _newer_idu_reports(old, idu):
                 self.indoor_units[i] = replace(idu, **newer)
         old_dials = {c.id: c for c in previous.controllers}
         for i, ctrl in enumerate(self.controllers):
             old_dial = old_dials.get(ctrl.id)
-            if old_dial is not None and _is_newer(
-                old_dial.state_updated_at, ctrl.state_updated_at
-            ):
-                self.controllers[i] = replace(
-                    ctrl, **{name: getattr(old_dial, name) for name in _CONTROLLER_REPORT_FIELDS}
-                )
+            if old_dial is not None and (newer := _newer_controller_reports(old_dial, ctrl)):
+                self.controllers[i] = replace(ctrl, **newer)
 
     def apply_space(self, space: Space) -> Space:
         """Enrich and patch a stream-updated Space into the snapshot.
@@ -392,12 +399,15 @@ class SystemSnapshot:
         Hardware info (``model_sku``, ``serial_number``, ``firmware_version``)
         is only populated at initial snapshot load from ``indoor_unit_hardware``
         and is never present in stream diffs, so preserve it.
+
+        An update can also arrive late, after a fetch that already returned a later report.
+        Each report older than the existing one (by ``updated_at``) is ignored.
         """
         if self._is_removed("indoor_unit", idu.id):
             return idu
         for i, u in enumerate(self.indoor_units):
             if u.id == idu.id:
-                updates: dict[str, Any] = {}
+                updates = _newer_idu_reports(u, idu)
                 # relationships absent: identity/link fields are empty/None
                 if not idu.space_id and u.space_id:
                     updates["space_id"] = u.space_id
@@ -524,12 +534,13 @@ class SystemSnapshot:
         and hosted_wifi_state.  Preserve existing non-empty values.
         Hardware info (serial, model_sku, firmware_version) is only populated at
         initial snapshot load and is never in stream diffs; always preserve it.
+        Telemetry older than the existing (by ``state_updated_at``) is ignored.
         """
         if self._is_removed("controller", ctrl.id):
             return ctrl
         for i, c in enumerate(self.controllers):
             if c.id == ctrl.id:
-                updates: dict[str, Any] = {}
+                updates = _newer_controller_reports(c, ctrl)
                 if not ctrl.name and c.name:
                     updates["name"] = c.name
                 if ctrl.description is None and c.description is not None:
