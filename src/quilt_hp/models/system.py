@@ -452,6 +452,8 @@ class SystemSnapshot:
                     entities[i] = replace(entity, **newer)
         if self.locations:
             self.timezone = self.locations[0].timezone
+        for space in self.spaces:
+            self.enrich_space(space)
 
     def apply_space(self, space: Space) -> Space:
         """Enrich and patch a stream-updated Space into the snapshot.
@@ -705,7 +707,7 @@ class SystemSnapshot:
                     updates["software_update_info_id"] = c.software_update_info_id
                 if ctrl.firmware_update_info_id is None and c.firmware_update_info_id:
                     updates["firmware_update_info_id"] = c.firmware_update_info_id
-                if ctrl.wifi_ssid is None and ctrl.wifi_last_seen is None:
+                if ctrl.hosted_wifi is None and ctrl.wifi_last_seen is None:
                     # hosted_wifi_state absent from the diff
                     for name in _CONTROLLER_WIFI_FIELDS:
                         updates[name] = getattr(c, name)
@@ -755,13 +757,9 @@ class SystemSnapshot:
                 updates = _newer_parts("quilt_smart_modules", q, qsm)
                 if not qsm.system_id and q.system_id:
                     updates["system_id"] = q.system_id
-                # controls absent: undated, and led_color_code defaults to 0
-                if (
-                    qsm.led_color_code == 0
-                    and qsm.controls_written_at is None
-                    and qsm.controls_updated_at is None
-                ):
+                if qsm.controls_absent:
                     updates["led_color_code"] = q.led_color_code
+                    updates["controls_absent"] = q.controls_absent
                 if qsm.software_update_info_id is None and q.software_update_info_id:
                     updates["software_update_info_id"] = q.software_update_info_id
                 if qsm.firmware_update_info_id is None and q.firmware_update_info_id:

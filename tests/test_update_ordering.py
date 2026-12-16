@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp.client import QuiltClient
 from quilt_hp.models.controller import Controller
+from quilt_hp.models.enums import ComfortSettingType, WifiConnectionState
 from quilt_hp.models.qsm import QuiltSmartModule
 from quilt_hp.models.space import Space
 from quilt_hp.models.system import SystemSnapshot
@@ -253,8 +254,7 @@ async def test_controls_dated_in_the_future_do_not_outrank_an_automatic_change()
 def test_module_led_can_be_set_to_zero() -> None:
     snapshot = _snapshot(1, T0, T0)
     off = hds.QuiltSmartModule(header=hds.EntityMetadata(object_id="x"))
-    off.header.updated_ts.FromDatetime(LATER)
-    off.controls.SetInParent()
+    off.controls.SetInParent()  # no dates at all
     assert snapshot.apply_qsm(QuiltSmartModule.from_proto(off)).led_color_code == 0
 
 
@@ -263,3 +263,28 @@ def test_dial_update_without_wifi_keeps_the_whole_link() -> None:
     bare = Controller.from_proto(hds.Controller(header=hds.EntityMetadata(object_id="x")))
     merged = snapshot.apply_controller(bare)
     assert (merged.wifi_ssid, merged.wifi_bssid) == ("net 1", "net 1")
+
+
+def test_undated_wifi_disconnect_is_not_taken_for_an_absent_link() -> None:
+    snapshot = _snapshot(1, T0, T0)
+    proto = hds.Controller(header=hds.EntityMetadata(object_id="x"))
+    proto.hosted_wifi_state.wifi_state = WifiConnectionState.DISCONNECTED  # type: ignore[assignment]
+    merged = snapshot.apply_controller(Controller.from_proto(proto))
+    assert merged.hosted_wifi is not None
+    assert not merged.hosted_wifi.connected
+    assert merged.wifi_ssid is None
+
+
+async def test_kept_preset_type_decides_whether_a_room_is_away() -> None:
+    def system(kind: ComfortSettingType, at: datetime) -> SystemSnapshot:
+        p = _system(1, T0, T0)
+        p.spaces[0].controls.comfort_setting_id_string = "x"
+        p.comfort_settings[0].attributes.type = kind  # type: ignore[assignment]
+        p.comfort_settings[0].header.updated_ts.FromDatetime(at)
+        return SystemSnapshot.from_proto(p)
+
+    fresh = await _refetch(
+        system(ComfortSettingType.AWAY, LATER), system(ComfortSettingType.ACTIVE, T0)
+    )
+    assert fresh.comfort_settings[0].type is ComfortSettingType.AWAY
+    assert fresh.spaces[0].is_away
