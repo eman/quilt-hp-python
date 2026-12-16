@@ -71,7 +71,10 @@ class AccountService:
             )
         if not reply.HasField("partner_details"):
             return None
-        return PartnerDetails.from_proto(reply.partner_details)
+        details = PartnerDetails.from_proto(reply.partner_details)
+        if details is not None and reply.HasField("partner_designation"):
+            details.designation_slug = reply.partner_designation.designation_slug or None
+        return details
 
     async def get_data_sharing(self, system_id: str) -> SystemDataSharing:
         """Whether a system shares its data with an installer partner."""

@@ -485,6 +485,7 @@ message SpaceDemandResponseState {
 message SpaceOccupancy {
   google.protobuf.Timestamp updated_ts = 1;
   OccupancyState occupancy_state = 2;
+  google.protobuf.Timestamp occupancy_state_changed_ts = 3;  // app 1.0.35: new; when occupancy_state last changed (seen live 2026-12-02)
 }
 
 // Wire-confirmed Space field positions (from HomeDatastoreSystem field_3 items):
@@ -713,6 +714,7 @@ message IndoorUnitTestState {
   IndoorUnitTestMode test_mode = 2;
   IndoorUnitTestCoordination test_coordination = 3;
   IndoorUnitTestPhase test_phase = 4;
+  google.protobuf.Timestamp test_mode_changed_ts = 5;  // app 1.0.35: new; when test_mode last changed
 }
 
 message IndoorUnitClimateState {
@@ -921,6 +923,8 @@ message RemoteSensorState {
   google.protobuf.Timestamp updated_ts = 3;
   float battery_level_percent = 4;
   int32 signal_level_dbm = 5;
+  google.protobuf.Timestamp measurement_changed_ts = 6;  // app 1.0.35: new; time of the last new reading
+  int32 sequence_number = 7;  // app 1.0.35: new; sensor report counter
 }
 
 // Confirmed against the app: indoor_unit_id=1, updated_ts=2.
@@ -1158,11 +1162,80 @@ message AirHandlingUnitFanControls {
   float fan_speed_percent = 2;
 }
 
+// app 1.0.35: installer-entered accessory wiring for an air handler ("prototype" in the app's
+// proto names). Each terminal pair on the AHU control board records what is wired to it.
+// Enum value names are confirmed against the app; message/enum type names follow the iOS app data classes
+// (AirHandlingUnitPrototype, ...PrototypeData, ...PrototypeAccessoryTerminals).
+enum AirHandlingUnitPrototypeAuxHeatEquipment {
+  AIR_HANDLING_UNIT_PROTOTYPE_AUX_HEAT_EQUIPMENT_UNSPECIFIED = 0;
+  AIR_HANDLING_UNIT_PROTOTYPE_AUX_HEAT_EQUIPMENT_NONE = 1;
+  AIR_HANDLING_UNIT_PROTOTYPE_AUX_HEAT_EQUIPMENT_ELECTRIC_HEAT_KIT = 2;
+}
+enum AirHandlingUnitPrototypeFloatSwitchEquipment {
+  AIR_HANDLING_UNIT_PROTOTYPE_FLOAT_SWITCH_EQUIPMENT_UNSPECIFIED = 0;
+  AIR_HANDLING_UNIT_PROTOTYPE_FLOAT_SWITCH_EQUIPMENT_NONE = 1;
+  AIR_HANDLING_UNIT_PROTOTYPE_FLOAT_SWITCH_EQUIPMENT_CONDENSATE_FLOAT_SWITCH = 2;
+}
+enum AirHandlingUnitPrototypeVent24v1Equipment {
+  AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_UNSPECIFIED = 0;
+  AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_NONE = 1;
+  AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_ERV = 2;
+  AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_1_EQUIPMENT_HRV = 3;
+}
+enum AirHandlingUnitPrototypeVent24v2Equipment {
+  AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_2_EQUIPMENT_UNSPECIFIED = 0;
+  AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_2_EQUIPMENT_NONE = 1;
+  AIR_HANDLING_UNIT_PROTOTYPE_VENT_24V_2_EQUIPMENT_FRESH_AIR_DAMPER = 2;
+}
+enum AirHandlingUnitPrototypeHumidityEquipment {
+  AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_UNSPECIFIED = 0;
+  AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_NONE = 1;
+  AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_HUMIDIFIER = 2;
+  AIR_HANDLING_UNIT_PROTOTYPE_HUMIDITY_EQUIPMENT_DEHUMIDIFIER = 3;
+}
+enum AirHandlingUnitPrototypeAccessory24vEquipment {
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_UNSPECIFIED = 0;
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_NONE = 1;
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_UV_LAMP = 2;
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_HUMIDIFIER = 3;
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_24V_EQUIPMENT_BOOSTER_FAN = 4;
+}
+enum AirHandlingUnitPrototypeAccessoryDryEquipment {
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_UNSPECIFIED = 0;
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_NONE = 1;
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_ELECTRONIC_AIR_CLEANER = 2;
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_VENTILATOR_BOOST = 3;
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_HUMIDIFIER = 4;
+  AIR_HANDLING_UNIT_PROTOTYPE_ACCESSORY_DRY_EQUIPMENT_DEHUMIDIFIER = 5;
+}
+
+message AirHandlingUnitPrototypeAccessoryTerminals {
+  AirHandlingUnitPrototypeAuxHeatEquipment aux_heat_24v = 1;
+  AirHandlingUnitPrototypeFloatSwitchEquipment float_1 = 2;
+  AirHandlingUnitPrototypeFloatSwitchEquipment float_2 = 3;
+  AirHandlingUnitPrototypeVent24v1Equipment vent_24v_1 = 4;
+  AirHandlingUnitPrototypeVent24v2Equipment vent_24v_2 = 5;
+  AirHandlingUnitPrototypeHumidityEquipment humidity_24v = 6;
+  AirHandlingUnitPrototypeHumidityEquipment humidity_dry = 7;
+  AirHandlingUnitPrototypeAccessory24vEquipment accessory_24v = 8;  // "Accessory · 24V/COM"
+  AirHandlingUnitPrototypeAccessoryDryEquipment accessory_dry = 9;  // "Accessory · DRY 1/DRY 2"
+}
+
+message AirHandlingUnitPrototypeData {
+  AirHandlingUnitPrototypeAccessoryTerminals accessory_terminals = 1;
+}
+
+message AirHandlingUnitPrototype {
+  google.protobuf.Timestamp updated_ts = 1;
+  AirHandlingUnitPrototypeData prototype_data = 2;
+}
+
 message AirHandlingUnit {
   EntityMetadata header = 1;
   // field 2 unused
   AirHandlingUnitRelationships relationships = 3;
   AirHandlingUnitFanControls fan_controls = 4;
+  AirHandlingUnitPrototype prototype = 5;  // app 1.0.35: new; accessory wiring
 }
 
 message AirHandlingUnitHardwareAttributes {
@@ -1591,6 +1664,7 @@ message AirHandlingUnitFieldMask {
   bool include_header = 1;
   bool include_relationships = 3;
   bool include_fan_controls = 4;
+  bool include_prototype = 5;  // app 1.0.35: new
 }
 message GetAirHandlingUnitRequest    { string object_id = 1; AirHandlingUnitFieldMask field_mask = 2; }
 message CreateAirHandlingUnitRequest { AirHandlingUnit air_handling_unit = 1; }
@@ -1649,7 +1723,11 @@ message DeleteIndoorUnitHardwareRequest { string object_id = 1; }
 message ListIndoorUnitHardwareRequest  { reserved 1; string filter = 2; }
 message ListIndoorUnitHardwareResponse { repeated IndoorUnitHardware indoor_unit_hardware = 1; }
 
-message GetOutdoorUnitHardwareRequest    { string object_id = 1; }
+message OutdoorUnitHardwareFieldMask {  // name by analogy with the other *HardwareFieldMask
+  bool include_header = 1;
+  bool include_attributes = 2;
+}
+message GetOutdoorUnitHardwareRequest    { string object_id = 1; OutdoorUnitHardwareFieldMask field_mask = 2; }  // field_mask new
 message CreateOutdoorUnitHardwareRequest { OutdoorUnitHardware outdoor_unit_hardware = 1; }
 message UpdateOutdoorUnitHardwareRequest { OutdoorUnitHardware outdoor_unit_hardware = 1; }
 message DeleteOutdoorUnitHardwareRequest { string object_id = 1; }
@@ -1740,7 +1818,7 @@ service HomeDatastoreService {
   rpc GetScheduleWeek(GetScheduleWeekRequest) returns (ScheduleWeek);  // server-only; shape verified live
   rpc CreateScheduleWeek(CreateScheduleWeekRequest) returns (ScheduleWeek);  // called by the Quilt app
   rpc UpdateScheduleWeek(UpdateScheduleWeekRequest) returns (ScheduleWeek);  // called by the Quilt app
-  rpc DeleteScheduleWeek(DeleteScheduleWeekRequest) returns (google.protobuf.Empty);  // server-only; object_id verified live
+  rpc DeleteScheduleWeek(DeleteScheduleWeekRequest) returns (google.protobuf.Empty);  // app since 1.0.35; object_id verified live
   rpc ListScheduleWeeks(ListScheduleWeeksRequest) returns (ListScheduleWeeksResponse);  // server-only; shape verified live
 
   rpc GetLocation(GetLocationRequest) returns (Location);  // server-only; shape verified live
@@ -1758,7 +1836,7 @@ service HomeDatastoreService {
   rpc GetAirHandlingUnit(GetAirHandlingUnitRequest) returns (AirHandlingUnit);  // called by the Quilt app
   rpc CreateAirHandlingUnit(CreateAirHandlingUnitRequest) returns (AirHandlingUnit);  // server-only; exists (probe), request shape by convention
   rpc UpdateAirHandlingUnit(UpdateAirHandlingUnitRequest) returns (AirHandlingUnit);  // called by the Quilt app
-  rpc DeleteAirHandlingUnit(DeleteAirHandlingUnitRequest) returns (google.protobuf.Empty);  // server-only; exists (probe), request shape by convention
+  rpc DeleteAirHandlingUnit(DeleteAirHandlingUnitRequest) returns (google.protobuf.Empty);  // app since 1.0.35; object_id=1 confirmed against the app
   rpc ListAirHandlingUnits(ListAirHandlingUnitsRequest) returns (ListAirHandlingUnitsResponse);  // server-only; shape verified live
 
   rpc GetDuctedZone(GetDuctedZoneRequest) returns (DuctedZone);  // called by the Quilt app
@@ -1791,7 +1869,7 @@ service HomeDatastoreService {
   rpc DeleteIndoorUnitHardware(DeleteIndoorUnitHardwareRequest) returns (google.protobuf.Empty);  // server-only; exists (probe), request shape by convention
   rpc ListIndoorUnitHardware(ListIndoorUnitHardwareRequest) returns (ListIndoorUnitHardwareResponse);  // server-only; shape verified live
 
-  rpc GetOutdoorUnitHardware(GetOutdoorUnitHardwareRequest) returns (OutdoorUnitHardware);  // server-only; shape verified live
+  rpc GetOutdoorUnitHardware(GetOutdoorUnitHardwareRequest) returns (OutdoorUnitHardware);  // app since 1.0.35; shape verified live
   rpc CreateOutdoorUnitHardware(CreateOutdoorUnitHardwareRequest) returns (OutdoorUnitHardware);  // server-only; exists (probe), request shape by convention
   rpc UpdateOutdoorUnitHardware(UpdateOutdoorUnitHardwareRequest) returns (OutdoorUnitHardware);  // server-only; exists (probe), request shape by convention
   rpc DeleteOutdoorUnitHardware(DeleteOutdoorUnitHardwareRequest) returns (google.protobuf.Empty);  // server-only; exists (probe), request shape by convention

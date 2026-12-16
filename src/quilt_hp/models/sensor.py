@@ -11,28 +11,39 @@ ControllerRemoteSensor: sensor capability of a Controller (Dial) for zones.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, cast
+from datetime import datetime
+from typing import Any, NamedTuple, cast
 
-from quilt_hp.models._helpers import present_submsg
+from quilt_hp.models._helpers import present_submsg, timestamp_or_none
 from quilt_hp.models.enums import RemoteSensorControlMode
 
 
-def _parse_state(
-    s: object | None,
-) -> tuple[float | None, float | None, float | None, int | None]:
-    """Return ambient temp, humidity, battery, and signal from proto state.
+class _SensorReadings(NamedTuple):
+    ambient_temperature_c: float | None = None
+    humidity_percent: float | None = None
+    battery_level_percent: float | None = None
+    signal_level_dbm: int | None = None
+    measurement_changed_at: datetime | None = None
+    sequence_number: int | None = None
+
+
+def _parse_state(s: object | None) -> _SensorReadings:
+    """Return the readings in a ``RemoteSensorState``.
 
     ``s`` is ``None`` when the ``state`` sub-message was absent from the wire
     (sparse stream diff) — all readings are then ``None`` so that
     ``SystemSnapshot.apply_*`` preserves existing values.
     """
     if s is None:
-        return (None, None, None, None)
-    return (
-        getattr(s, "ambient_temperature_c", None),
-        getattr(s, "humidity_percent", None),
-        getattr(s, "battery_level_percent", None),
-        getattr(s, "signal_level_dbm", None),
+        return _SensorReadings()
+    return _SensorReadings(
+        ambient_temperature_c=getattr(s, "ambient_temperature_c", None),
+        humidity_percent=getattr(s, "humidity_percent", None),
+        battery_level_percent=getattr(s, "battery_level_percent", None),
+        signal_level_dbm=getattr(s, "signal_level_dbm", None),
+        measurement_changed_at=timestamp_or_none(getattr(s, "measurement_changed_ts", None)),
+        # proto3 int32 has no presence: an unset counter reads 0, reported here as None
+        sequence_number=getattr(s, "sequence_number", 0) or None,
     )
 
 
@@ -62,21 +73,31 @@ class RemoteSensor:
     battery_level_percent: float | None
     signal_level_dbm: int | None
     control_mode: RemoteSensorControlMode
+    measurement_changed_at: datetime | None = None
+    """When the sensor last reported a new reading (``RemoteSensorState.measurement_changed_ts``).
+
+    Unlike the state's ``updated_ts``, this does not advance when the cloud re-publishes an
+    unchanged reading. None when not reported.
+    """
+    sequence_number: int | None = None
+    """The sensor's report counter (``RemoteSensorState.sequence_number``); None when not reported."""
 
     @classmethod
     def from_proto(cls, proto: object) -> RemoteSensor:
         """Construct from a protobuf RemoteSensor message."""
-        at, hum, bat, sig = _parse_state(present_submsg(proto, "state"))
+        st = _parse_state(present_submsg(proto, "state"))
         rel = cast("Any", present_submsg(proto, "relationships"))
         return cls(
             id=cast("Any", proto).header.object_id,
             indoor_unit_id=rel.indoor_unit_id if rel is not None else "",
             mac=_parse_mac(proto),
-            ambient_temperature_c=at,
-            humidity_percent=hum,
-            battery_level_percent=bat,
-            signal_level_dbm=sig,
+            ambient_temperature_c=st.ambient_temperature_c,
+            humidity_percent=st.humidity_percent,
+            battery_level_percent=st.battery_level_percent,
+            signal_level_dbm=st.signal_level_dbm,
             control_mode=_parse_control_mode(proto),
+            measurement_changed_at=st.measurement_changed_at,
+            sequence_number=st.sequence_number,
         )
 
 
@@ -97,19 +118,29 @@ class ControllerRemoteSensor:
     battery_level_percent: float | None
     signal_level_dbm: int | None
     control_mode: RemoteSensorControlMode
+    measurement_changed_at: datetime | None = None
+    """When the sensor last reported a new reading (``RemoteSensorState.measurement_changed_ts``).
+
+    Unlike the state's ``updated_ts``, this does not advance when the cloud re-publishes an
+    unchanged reading. None when not reported.
+    """
+    sequence_number: int | None = None
+    """The sensor's report counter (``RemoteSensorState.sequence_number``); None when not reported."""
 
     @classmethod
     def from_proto(cls, proto: object) -> ControllerRemoteSensor:
         """Construct from a protobuf ControllerRemoteSensor message."""
-        at, hum, bat, sig = _parse_state(present_submsg(proto, "state"))
+        st = _parse_state(present_submsg(proto, "state"))
         rel = cast("Any", present_submsg(proto, "relationships"))
         return cls(
             id=cast("Any", proto).header.object_id,
             controller_id=rel.controller_id if rel is not None else "",
             mac=_parse_mac(proto),
-            ambient_temperature_c=at,
-            humidity_percent=hum,
-            battery_level_percent=bat,
-            signal_level_dbm=sig,
+            ambient_temperature_c=st.ambient_temperature_c,
+            humidity_percent=st.humidity_percent,
+            battery_level_percent=st.battery_level_percent,
+            signal_level_dbm=st.signal_level_dbm,
             control_mode=_parse_control_mode(proto),
+            measurement_changed_at=st.measurement_changed_at,
+            sequence_number=st.sequence_number,
         )

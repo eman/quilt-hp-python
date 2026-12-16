@@ -926,7 +926,7 @@ class HomeDatastoreServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def DeleteScheduleWeek(self, request, context):
-        """server-only; object_id verified live
+        """app since 1.0.35; object_id verified live
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -1031,7 +1031,7 @@ class HomeDatastoreServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def DeleteAirHandlingUnit(self, request, context):
-        """server-only; exists (probe), request shape by convention
+        """app since 1.0.35; object_id=1 confirmed against the app
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -1220,7 +1220,7 @@ class HomeDatastoreServiceServicer(object):
         raise NotImplementedError('Method not implemented!')
 
     def GetOutdoorUnitHardware(self, request, context):
-        """server-only; shape verified live
+        """app since 1.0.35; shape verified live
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')

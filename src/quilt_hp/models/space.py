@@ -158,6 +158,12 @@ class SpaceOccupancy:
 
     occupancy_state: OccupancyState
     updated_at: datetime | None = None
+    occupancy_state_changed_at: datetime | None = None
+    """When ``occupancy_state`` last changed (proto field 3, new in app 1.0.35); None if not reported.
+
+    The away/return transition itself. ``updated_at`` can equal it, and did in every room
+    checked live, so don't rely on ``updated_at`` advancing between transitions.
+    """
 
 
 @dataclass(slots=True)
@@ -312,6 +318,9 @@ def _space_from_proto(proto: object) -> Space:
         occupancy = SpaceOccupancy(
             occupancy_state=occupancy_state,
             updated_at=timestamp_or_none(getattr(occ, "updated_ts", None)),
+            occupancy_state_changed_at=timestamp_or_none(
+                getattr(occ, "occupancy_state_changed_ts", None)
+            ),
         )
 
     rel = cast("Any", present_submsg(p, "relationships"))

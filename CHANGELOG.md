@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+- **App 1.0.35 fields:** `RemoteSensor` / `ControllerRemoteSensor` `.measurement_changed_at` and
+  `.sequence_number`; `SpaceOccupancy.occupancy_state_changed_at`;
+  `IndoorUnitTestState.test_mode_changed_at`; and `PartnerDetails.designation_slug` (set by
+  `get_partner_details()` only). Each is `None` until the server reports it.
+
+### Changed
+- Protos re-synced from app 1.0.35 (versionCode 287). New in the stubs: air-handler accessory wiring
+  (`AirHandlingUnit.prototype` and its `AirHandlingUnitPrototype*` enums, plus
+  `AirHandlingUnitFieldMask.include_prototype`), `OutdoorUnitHardwareFieldMask` on
+  `GetOutdoorUnitHardwareRequest`, and the fields above. The app now calls
+  `DeleteAirHandlingUnit`, `DeleteScheduleWeek` and `GetOutdoorUnitHardware`, which were already in
+  the protos as server-side RPCs. No RPC or field was removed. The BLE control protocol is
+  unchanged.
+
 ## [0.7.1] - 2026-12-16
 
 A stream update that arrives late no longer replaces a newer device reading. No upgrade steps.

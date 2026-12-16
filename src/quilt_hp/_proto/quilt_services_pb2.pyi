@@ -1589,20 +1589,49 @@ class GetLoggedInUserPartnerDetailsRequest(_message.Message):
 Global___GetLoggedInUserPartnerDetailsRequest: _TypeAlias = GetLoggedInUserPartnerDetailsRequest  # noqa: Y015
 
 @_typing.final
+class PartnerDesignationLink(_message.Message):
+    """Name reconstructed; the app copies designation_slug into its partner model as
+    designationLinkSlug (kde.d), the slug for the partner-designation deep link.
+    """
+
+    DESCRIPTOR: _descriptor.Descriptor
+
+    DESIGNATION_SLUG_FIELD_NUMBER: _builtins.int
+    designation_slug: _builtins.str
+    def __init__(
+        self,
+        *,
+        designation_slug: _builtins.str = ...,
+    ) -> None: ...
+    _HasFieldArgType: _TypeAlias = _Never  # noqa: Y015
+    def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["designation_slug", b"designation_slug"]  # noqa: Y015
+    def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
+    def WhichOneof(self, oneof_group: _Never) -> None: ...
+
+Global___PartnerDesignationLink: _TypeAlias = PartnerDesignationLink  # noqa: Y015
+
+@_typing.final
 class GetLoggedInUserPartnerDetailsResponse(_message.Message):
     DESCRIPTOR: _descriptor.Descriptor
 
     PARTNER_DETAILS_FIELD_NUMBER: _builtins.int
+    PARTNER_DESIGNATION_FIELD_NUMBER: _builtins.int
     @_builtins.property
     def partner_details(self) -> Global___PartnerDetails: ...
+    @_builtins.property
+    def partner_designation(self) -> Global___PartnerDesignationLink:
+        """app 1.0.35: new; app treats absent as no link"""
+
     def __init__(
         self,
         *,
         partner_details: Global___PartnerDetails | None = ...,
+        partner_designation: Global___PartnerDesignationLink | None = ...,
     ) -> None: ...
-    _HasFieldArgType: _TypeAlias = _typing.Literal["partner_details", b"partner_details"]  # noqa: Y015
+    _HasFieldArgType: _TypeAlias = _typing.Literal["partner_designation", b"partner_designation", "partner_details", b"partner_details"]  # noqa: Y015
     def HasField(self, field_name: _HasFieldArgType) -> _builtins.bool: ...
-    _ClearFieldArgType: _TypeAlias = _typing.Literal["partner_details", b"partner_details"]  # noqa: Y015
+    _ClearFieldArgType: _TypeAlias = _typing.Literal["partner_designation", b"partner_designation", "partner_details", b"partner_details"]  # noqa: Y015
     def ClearField(self, field_name: _ClearFieldArgType) -> None: ...
     def WhichOneof(self, oneof_group: _Never) -> None: ...
 
