@@ -25,6 +25,7 @@ class _SensorReadings(NamedTuple):
     signal_level_dbm: int | None = None
     measurement_changed_at: datetime | None = None
     sequence_number: int | None = None
+    updated_at: datetime | None = None
 
 
 def _parse_state(s: object | None) -> _SensorReadings:
@@ -44,6 +45,7 @@ def _parse_state(s: object | None) -> _SensorReadings:
         measurement_changed_at=timestamp_or_none(getattr(s, "measurement_changed_ts", None)),
         # proto3 int32 has no presence: an unset counter reads 0, reported here as None
         sequence_number=getattr(s, "sequence_number", 0) or None,
+        updated_at=timestamp_or_none(getattr(s, "updated_ts", None)),
     )
 
 
@@ -91,6 +93,8 @@ class RemoteSensor:
     sequence_number: int | None = None
     """The sensor's report counter (``RemoteSensorState.sequence_number``); None when not reported."""
     unknown_control_mode: int = 0  # wire value of control_mode if not known here, else 0
+    updated_at: datetime | None = None
+    """When the readings were last published (``RemoteSensorState.updated_ts``)."""
 
     @classmethod
     def from_proto(cls, proto: object) -> RemoteSensor:
@@ -109,6 +113,7 @@ class RemoteSensor:
             unknown_control_mode=_parse_unknown_control_mode(proto),
             measurement_changed_at=st.measurement_changed_at,
             sequence_number=st.sequence_number,
+            updated_at=st.updated_at,
         )
 
 
@@ -138,6 +143,8 @@ class ControllerRemoteSensor:
     sequence_number: int | None = None
     """The sensor's report counter (``RemoteSensorState.sequence_number``); None when not reported."""
     unknown_control_mode: int = 0  # wire value of control_mode if not known here, else 0
+    updated_at: datetime | None = None
+    """When the readings were last published (``RemoteSensorState.updated_ts``)."""
 
     @classmethod
     def from_proto(cls, proto: object) -> ControllerRemoteSensor:
@@ -156,4 +163,5 @@ class ControllerRemoteSensor:
             unknown_control_mode=_parse_unknown_control_mode(proto),
             measurement_changed_at=st.measurement_changed_at,
             sequence_number=st.sequence_number,
+            updated_at=st.updated_at,
         )

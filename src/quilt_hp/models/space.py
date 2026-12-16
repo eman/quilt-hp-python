@@ -12,7 +12,14 @@ from quilt_hp.const import (
     STANDBY_COOL_SENTINEL_C,
     STANDBY_HEAT_SENTINEL_C,
 )
-from quilt_hp.models._helpers import enum_or, present_submsg, timestamp_or_none, unknown_value
+from quilt_hp.models._helpers import (
+    controls_updated_at,
+    enum_or,
+    present_submsg,
+    timestamp_or_none,
+    unknown_value,
+    written_at,
+)
 from quilt_hp.models.enums import (
     BoostMode,
     ComfortSettingOverride,
@@ -137,6 +144,7 @@ class SpaceState:
     hvac_state: HVACState
     setpoint_c: float | None
     comfort_setting_id: str
+    updated_at: datetime | None = None
 
     @property
     def has_missing_ambient_temperature(self) -> bool:
@@ -186,6 +194,13 @@ class Space:
     occupancy: SpaceOccupancy | None = None
     created_at: datetime | None = None
     """When this room was added to the system."""
+    controls_written_at: datetime | None = None
+    """``header.updated_ts`` of the last update with controls. The server sets it when controls
+    or settings are written; automatic changes, such as auto-away, may not advance it."""
+    controls_updated_at: datetime | None = None
+    """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
+    settings_written_at: datetime | None = None
+    """``header.updated_ts`` of the last update with settings."""
 
     @property
     def occupancy_state(self) -> OccupancyState | None:
@@ -313,6 +328,7 @@ def _space_from_proto(proto: object) -> Space:
             hvac_state=enum_or(HVACState, st.hvac_state, HVACState.UNSPECIFIED),
             setpoint_c=st.temperature_setpoint_c,
             comfort_setting_id=st.comfort_setting_id,
+            updated_at=timestamp_or_none(getattr(st, "updated_ts", None)),
         )
     else:
         state = SpaceState(
@@ -345,4 +361,7 @@ def _space_from_proto(proto: object) -> Space:
         state=state,
         occupancy=occupancy,
         created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
+        controls_written_at=written_at(p, "controls"),
+        settings_written_at=written_at(p, "settings"),
+        controls_updated_at=controls_updated_at(p),
     )

@@ -103,6 +103,10 @@ async def _dispatch[T](cb: Callable[[T], Awaitable[None] | None], arg: T) -> Non
         await result
 
 
+class _StreamClosedError(Exception):
+    """The server ended the stream without an error status."""
+
+
 @dataclass(slots=True)
 class StreamEvent:
     """A parsed notification event from the stream."""
@@ -625,8 +629,10 @@ class NotifierStream:
             try:
                 self._error = None
                 await self._run_one_stream()
-                # Clean exit (stream ended without error) — stop.
-                break
+                if not self._running:
+                    break
+                # The server closed the stream without an error: reconnect like any other drop.
+                raise _StreamClosedError("closed by the server")
             except grpc.aio.AioRpcError as exc:
                 if not self._running:
                     break
@@ -713,16 +719,26 @@ class NotifierStream:
                     attempt = 0
                     delay = self._reconnect_delay_s
                 if self._max_reconnects >= 0 and attempt >= self._max_reconnects:
-                    logger.exception("Unexpected stream error; max reconnects reached")
+                    if isinstance(exc, _StreamClosedError):
+                        logger.error("Stream closed by the server; max reconnects reached")
+                    else:
+                        logger.exception("Unexpected stream error; max reconnects reached")
                     self._error = QuiltStreamError(f"Stream error: {exc}")
                     self._stream_state = "error"
                     break
                 self._stream_state = "reconnecting"
-                logger.exception(
-                    "Unexpected stream error; reconnecting in %.1fs (attempt %d)",
-                    delay,
-                    attempt + 1,
-                )
+                if isinstance(exc, _StreamClosedError):
+                    logger.info(
+                        "Stream closed by the server; reconnecting in %.1fs (attempt %d)",
+                        delay,
+                        attempt + 1,
+                    )
+                else:
+                    logger.exception(
+                        "Unexpected stream error; reconnecting in %.1fs (attempt %d)",
+                        delay,
+                        attempt + 1,
+                    )
                 if await self._prepare_reconnect(delay):
                     break
                 delay = min(delay * 2, 60.0)

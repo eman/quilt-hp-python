@@ -83,7 +83,9 @@ When the stream connection drops for any reason, `NotifierStream` enters a recon
 stateDiagram-v2
     [*] --> Running
     Running --> Running: SubscribeResponse received
-    Running --> Ended: stream completes cleanly
+    Running --> Waiting: server closed the stream && budget remains
+    Running --> Fatal: server closed the stream && budget exhausted
+    Running --> Ended: stop() called
     Running --> RpcError: AioRpcError
 
     RpcError --> Refreshing: UNAUTHENTICATED && authenticate callback && budget remains
@@ -101,6 +103,8 @@ stateDiagram-v2
 The back-off starts at `reconnect_delay_s` (default 1 second), doubles on each consecutive failed attempt with ±50% jitter, and caps at 60 seconds. Both the back-off and the `max_reconnects` budget reset once a connection stays healthy for a while, so routine server-side stream recycling never escalates reconnect latency. After a successful token refresh the stream reconnects immediately. The request queue is reset before each reconnect so the server receives a fresh subscription request with the full topic list. `on_connected` callbacks fire on every successful (re)connect — use them to re-fetch a snapshot, since events published while disconnected are lost.
 
 The `UNAUTHENTICATED` path is special: the stream refreshes the token before waiting, because reconnecting immediately with a stale token would fail again. If the refresh itself fails, the stream gives up rather than entering an infinite retry loop with an invalid token.
+
+A stream that the server closes without an error is reconnected in the same way.
 
 The `max_reconnects` budget controls how many times the loop can iterate. `-1` means unlimited. When the budget is exhausted, a `QuiltStreamError` is stored in `stream.error` and error callbacks are invoked.
 

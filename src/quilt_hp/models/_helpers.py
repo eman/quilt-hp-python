@@ -72,7 +72,22 @@ def timestamp_or_none(ts: object) -> datetime | None:
     seconds = getattr(ts, "seconds", PROTO_TIMESTAMP_UNSET_SECONDS)
     if seconds == PROTO_TIMESTAMP_UNSET_SECONDS:
         return None
-    return datetime.fromtimestamp(seconds, tz=UTC)
+    # Microseconds matter for ordering: two updates can land in the same second.
+    return datetime.fromtimestamp(seconds, tz=UTC).replace(
+        microsecond=getattr(ts, "nanos", 0) // 1000
+    )
+
+
+def written_at(proto: object, part: str) -> datetime | None:
+    """``header.updated_ts`` if the message carries ``part`` (controls or settings), else None."""
+    if not proto_has_field(proto, part):
+        return None
+    return timestamp_or_none(getattr(getattr(proto, "header", None), "updated_ts", None))
+
+
+def controls_updated_at(proto: object) -> datetime | None:
+    """``controls.updated_ts``, or None when the controls are absent."""
+    return timestamp_or_none(getattr(present_submsg(proto, "controls"), "updated_ts", None))
 
 
 def reported_recently(updated_at: datetime | None) -> bool:

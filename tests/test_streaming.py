@@ -331,6 +331,7 @@ async def test_unauthenticated_triggers_token_refresh() -> None:
         call_count += 1
         if call_count == 1:
             raise rpc_error
+        stream._running = False  # stopped by the caller
 
     stream._run_one_stream = _failing_then_ok  # type: ignore[method-assign]
     await stream._run_stream_with_reconnect()
