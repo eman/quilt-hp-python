@@ -18,6 +18,7 @@ from quilt_hp.services.streaming import NotifierStream, StreamEvent
 from quilt_hp.tokens import (
     CachedTokens,
     LegacyTokenStore,
+    MemoryTokenStore,
     RefreshFailureAction,
     TokenRefreshContext,
     TokenRefreshHooks,
@@ -33,6 +34,7 @@ __all__ = [
     "CachedTokens",
     "Environment",
     "LegacyTokenStore",
+    "MemoryTokenStore",
     "NotifierStream",
     "OtpCallback",
     "QuiltActionError",

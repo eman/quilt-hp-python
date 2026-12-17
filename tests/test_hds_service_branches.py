@@ -160,6 +160,7 @@ async def test_hds_error_paths(monkeypatch: pytest.MonkeyPatch) -> None:
             heating_setpoint_c=20.0,
             cooling_setpoint_c=24.0,
             comfort_setting_id="comfort",
+            has_standby_sentinel_setpoints=False,
             boost_mode=SimpleNamespace(value=0),
             unknown_boost_mode=0,
         ),

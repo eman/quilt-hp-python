@@ -37,6 +37,7 @@ import os
 import signal
 from quilt_hp import QuiltClient
 from quilt_hp.cli.store import FileStore
+from quilt_hp.models.enums import HVACMode
 from quilt_hp.models.space import Space
 from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.system import SystemSnapshot
@@ -66,14 +67,14 @@ async def on_space_update(space: Space) -> None:
     LOG.info(
         "[space] %s — mode=%s temp=%s",
         space.name,
-        space.controls.hvac_mode.value,
+        space.controls.hvac_mode.name,
         temp,
     )
 
     if (
         space.state.ambient_temperature_c is not None
         and space.state.ambient_temperature_c > 27.0
-        and space.controls.hvac_mode.value in ("auto", "cool")
+        and space.controls.hvac_mode in (HVACMode.AUTO, HVACMode.COOL)
     ):
         LOG.warning("[space] %s is above 27°C — check cooling", space.name)
 

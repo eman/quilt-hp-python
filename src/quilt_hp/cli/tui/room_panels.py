@@ -30,6 +30,7 @@ from quilt_hp.cli.tui.views import (
 from quilt_hp.models.enums import (
     ConditionState,
     HVACMode,
+    LouverAngle,
     LouverMode,
     OccupancyMode,
     Presence,
@@ -212,7 +213,8 @@ class RoomPanels(Screen[None]):
             lm = idu.controls.louver_mode
             text = lm.name.title()
             if lm == LouverMode.FIXED and idu.controls.louver_fixed_position:
-                text += f" {idu.controls.louver_fixed_position:.0f}°"
+                # A 0.20–1.00 fraction of the travel, not degrees: show the app's position name.
+                text += f" · {LouverAngle.from_wire(idu.controls.louver_fixed_position).label}"
             value = Text(text)
         else:
             on = idu.controls.light_on

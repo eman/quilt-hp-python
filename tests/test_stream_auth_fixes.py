@@ -1,0 +1,269 @@
+"""Regression tests: debounced diffs, stream token refresh, run_forever/stop, token storage."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import AsyncIterator
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import grpc
+import grpc.aio
+import pytest
+from botocore.exceptions import EndpointConnectionError
+
+import quilt_hp.auth as auth
+from quilt_hp._proto import quilt_hds_pb2 as hds
+from quilt_hp._proto import quilt_notifier_pb2 as notifier
+from quilt_hp._proto import quilt_notifier_pb2_grpc as notifier_grpc
+from quilt_hp.client import QuiltClient
+from quilt_hp.exceptions import QuiltAuthError, QuiltConnectionError, QuiltStreamError
+from quilt_hp.models.enums import HVACMode
+from quilt_hp.models.system import SystemSnapshot
+from quilt_hp.services.streaming import NotifierStream, _merge_diff
+from quilt_hp.tokens import CachedTokens
+
+
+def _space(**controls: Any) -> hds.Space:
+    s = hds.Space()
+    s.header.object_id = "s1"
+    s.header.system_id = "sys"
+    s.relationships.parent_space_id = "root"
+    for name, value in controls.items():
+        setattr(s.controls, name, value)
+    return s
+
+
+def _event(space: hds.Space) -> notifier.NotifierEvent:
+    note = hds.Notification(notification_type=hds.NOTIFICATION_TYPE_UPDATED)
+    note.payload.space.CopyFrom(space)
+    evt = notifier.NotifierEvent(topic="hds/space/s1")
+    evt.payload.value = note.SerializeToString()
+    return evt
+
+
+# ─── Debounce ────────────────────────────────────────────────────────────────
+
+
+async def test_debounce_merges_sparse_diffs() -> None:
+    stream = NotifierStream.create(MagicMock(), [], debounce_s=0.02)
+    snapshot = SystemSnapshot.from_proto(
+        hds.HomeDatastoreSystem(spaces=[_space(hvac_mode=hds.HVAC_MODE_HEAT)])
+    )
+    calls: list[object] = []
+    stream.on_space_update(lambda s: calls.append(snapshot.apply_space(s)))
+
+    mode = _space(hvac_mode=hds.HVAC_MODE_COOL)
+    setpoint = _space(cooling_temperature_setpoint_c=23.0)
+    for diff in (mode, setpoint):
+        parsed = stream._parse_event(_event(diff))
+        assert parsed is not None
+        await stream._dispatch_parsed_event(parsed)
+    await asyncio.sleep(0.08)
+
+    assert len(calls) == 1
+    controls = snapshot.spaces[0].controls
+    assert controls.hvac_mode == HVACMode.COOL
+    assert controls.cooling_setpoint_c == 23.0
+
+
+async def test_debounce_later_field_wins() -> None:
+    stream = NotifierStream.create(MagicMock(), [], debounce_s=0.02)
+    seen: list[Any] = []
+    stream.on_space_update(seen.append)
+    for heat in (19.0, 21.0):
+        parsed = stream._parse_event(_event(_space(heating_temperature_setpoint_c=heat)))
+        assert parsed is not None
+        await stream._dispatch_parsed_event(parsed)
+    await asyncio.sleep(0.08)
+    assert len(seen) == 1
+    assert seen[0].controls.heating_setpoint_c == 21.0
+
+
+def test_merge_diff_replaces_lists() -> None:
+    older = hds.HomeDatastoreSystem(spaces=[_space(), _space()])
+    older.spaces[0].settings.name = "old"
+    newer = hds.HomeDatastoreSystem(spaces=[_space()])
+    newer.spaces[0].settings.name = "new"
+    _merge_diff(older, newer)
+    assert [s.settings.name for s in older.spaces] == ["new"]
+
+
+# ─── Stream reconnect and token refresh (local gRPC server) ───────────────────
+
+
+class _Notifier(notifier_grpc.NotifierServiceServicer):
+    def __init__(self, *, unauthenticated: bool) -> None:
+        self.unauthenticated = unauthenticated
+        self.calls = 0
+
+    async def Subscribe(
+        self, request_iterator: AsyncIterator[notifier.SubscribeRequest], context: Any
+    ) -> AsyncIterator[notifier.SubscribeResponse]:
+        self.calls += 1
+        if self.unauthenticated:
+            await context.abort(grpc.StatusCode.UNAUTHENTICATED, "token rejected")
+        async for _request in request_iterator:
+            response = notifier.SubscribeResponse()
+            response.event.notifier_events.append(_event(_space()))
+            yield response
+
+
+async def _serve(*, unauthenticated: bool) -> tuple[grpc.aio.Server, _Notifier, Any]:
+    server = grpc.aio.server()
+    servicer = _Notifier(unauthenticated=unauthenticated)
+    notifier_grpc.add_NotifierServiceServicer_to_server(servicer, server)
+    port = server.add_insecure_port("127.0.0.1:0")
+    await server.start()
+    return server, servicer, grpc.aio.insecure_channel(f"127.0.0.1:{port}")
+
+
+async def test_repeated_unauthenticated_backs_off() -> None:
+    server, servicer, channel = await _serve(unauthenticated=True)
+    refreshes = 0
+
+    async def refresh() -> None:
+        nonlocal refreshes
+        refreshes += 1
+
+    stream = NotifierStream.create(channel, ["t"], authenticate=refresh, reconnect_delay_s=0.2)
+    try:
+        await stream.start()
+        await asyncio.sleep(1.0)
+    finally:
+        await stream.stop()
+        await channel.close()
+        await server.stop(0)
+    # Without back-off this was thousands of connections per second.
+    assert servicer.calls <= 6
+    assert refreshes == servicer.calls
+
+
+async def test_transient_refresh_failure_keeps_stream_retrying() -> None:
+    server, servicer, channel = await _serve(unauthenticated=True)
+    errors: list[BaseException] = []
+
+    async def refresh() -> None:
+        raise QuiltConnectionError("sign-in service unreachable")
+
+    stream = NotifierStream.create(channel, ["t"], authenticate=refresh, reconnect_delay_s=0.05)
+    stream.on_error(errors.append)
+    try:
+        await stream.start()
+        await asyncio.sleep(0.6)
+        assert stream.stream_state != "error"
+        assert errors == []
+        assert servicer.calls >= 2
+    finally:
+        await stream.stop()
+        await channel.close()
+        await server.stop(0)
+
+
+async def test_rejected_refresh_stops_stream_with_stream_error() -> None:
+    server, _servicer, channel = await _serve(unauthenticated=True)
+    errors: list[BaseException] = []
+
+    async def refresh() -> None:
+        raise QuiltAuthError("refresh token revoked")
+
+    stream = NotifierStream.create(channel, ["t"], authenticate=refresh, reconnect_delay_s=0.05)
+    stream.on_error(errors.append)
+    try:
+        await stream.start()
+        await asyncio.sleep(0.3)
+    finally:
+        await stream.stop()
+        await channel.close()
+        await server.stop(0)
+    assert len(errors) == 1
+    assert isinstance(errors[0], QuiltStreamError)
+    assert isinstance(errors[0].__cause__, QuiltAuthError)
+
+
+async def test_run_forever_returns_when_stopped_from_another_task() -> None:
+    server, _servicer, channel = await _serve(unauthenticated=False)
+    stream = NotifierStream.create(channel, ["t"])
+    task = asyncio.create_task(stream.run_forever())
+    try:
+        for _ in range(50):
+            if stream.stream_state == "connected":
+                break
+            await asyncio.sleep(0.02)
+        assert stream.stream_state == "connected"
+        await stream.stop()
+        await asyncio.wait_for(task, 2)  # raised CancelledError before the fix
+        assert stream.stream_state == "stopped"
+    finally:
+        task.cancel()
+        await channel.close()
+        await server.stop(0)
+
+
+async def test_run_forever_still_cancellable() -> None:
+    server, _servicer, channel = await _serve(unauthenticated=False)
+    stream = NotifierStream.create(channel, ["t"])
+    task = asyncio.create_task(stream.run_forever())
+    try:
+        await asyncio.sleep(0.2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    finally:
+        await channel.close()
+        await server.stop(0)
+
+
+# ─── Token storage and Cognito network faults ─────────────────────────────────
+
+
+async def test_client_without_store_can_refresh() -> None:
+    # An IdToken that has already run out, as it does an hour after login.
+    login = AsyncMock(return_value={"IdToken": "a", "RefreshToken": "r", "ExpiresIn": 0})
+    refresh = AsyncMock(return_value={"IdToken": "b", "ExpiresIn": 3600})
+    with (
+        patch.object(auth, "_do_otp_login", login),
+        patch.object(auth, "_do_refresh", refresh),
+    ):
+        client = QuiltClient("user@example.com")
+        await client.login(lambda _email: "123456")
+        await client.refresh_token()
+        await client.close()
+    refresh.assert_awaited_once_with("r")
+
+
+class _Store:
+    async def load(self, email: str) -> CachedTokens | None:
+        return CachedTokens("old", "refresh", time.time() - 10)
+
+    async def save(self, email: str, tokens: CachedTokens) -> None:
+        pass
+
+
+def _offline_cognito() -> MagicMock:
+    cognito = MagicMock()
+    cognito.initiate_auth.side_effect = EndpointConnectionError(endpoint_url="https://cognito")
+    return cognito
+
+
+async def test_refresh_network_fault_is_connection_error_and_reported() -> None:
+    hooks = MagicMock()
+    hooks.on_refresh_start = AsyncMock()
+    hooks.on_refresh_failure = AsyncMock()
+    otp = MagicMock(return_value="123456")
+    with (
+        patch.object(auth, "_make_cognito_client", _offline_cognito),
+        pytest.raises(QuiltConnectionError, match="sign-in service"),
+    ):
+        await auth.authenticate("user@example.com", otp, _Store(), refresh_hooks=hooks)
+    hooks.on_refresh_failure.assert_awaited_once()
+    otp.assert_not_called()  # the refresh token is fine; don't ask for a new code
+
+
+async def test_login_network_fault_is_connection_error() -> None:
+    with (
+        patch.object(auth, "_make_cognito_client", _offline_cognito),
+        pytest.raises(QuiltConnectionError),
+    ):
+        await auth.authenticate("user@example.com", lambda _email: "123456")

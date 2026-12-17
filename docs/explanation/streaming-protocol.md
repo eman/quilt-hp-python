@@ -92,8 +92,8 @@ stateDiagram-v2
     Running --> RpcError: AioRpcError
 
     RpcError --> Refreshing: UNAUTHENTICATED && authenticate callback && budget remains
-    Refreshing --> Waiting: refresh succeeded
-    Refreshing --> Fatal: refresh failed
+    Refreshing --> Waiting: refresh succeeded, or failed for a transient reason (e.g. network)
+    Refreshing --> Fatal: credentials rejected (QuiltAuthError)
 
     RpcError --> Waiting: other error && budget remains
     RpcError --> Fatal: budget exhausted
@@ -103,9 +103,9 @@ stateDiagram-v2
     Fatal --> [*]
 ```
 
-The back-off starts at `reconnect_delay_s` (default 1 second), doubles on each consecutive failed attempt with ±50% jitter, and caps at 60 seconds. Both the back-off and the `max_reconnects` budget reset once a connection stays healthy for a while, so routine server-side stream recycling never escalates reconnect latency. After a successful token refresh the stream reconnects immediately. The request queue is reset before each reconnect so the server receives a fresh subscription request with the full topic list. `on_connected` callbacks fire on every successful (re)connect — use them to re-fetch a snapshot, since events published while disconnected are lost.
+The back-off starts at `reconnect_delay_s` (default 1 second), doubles on each consecutive failed attempt with ±50% jitter, and caps at 60 seconds. Both the back-off and the `max_reconnects` budget reset once a connection stays healthy for a while, so routine server-side stream recycling never escalates reconnect latency. After a successful token refresh the stream reconnects immediately; if the server rejects the fresh token too, the next attempts wait for the back-off. The request queue is reset before each reconnect so the server receives a fresh subscription request with the full topic list. `on_connected` callbacks fire on every successful (re)connect — use them to re-fetch a snapshot, since events published while disconnected are lost.
 
-The `UNAUTHENTICATED` path is special: the stream refreshes the token before waiting, because reconnecting immediately with a stale token would fail again. If the refresh itself fails, the stream gives up rather than entering an infinite retry loop with an invalid token.
+The `UNAUTHENTICATED` path is special: the stream refreshes the token before waiting, because reconnecting immediately with a stale token would fail again. If the credentials are rejected (`QuiltAuthError`), the stream gives up with a `QuiltStreamError` rather than retrying with an invalid token. Any other refresh failure, such as the sign-in service being unreachable for a moment, is retried after the back-off within the `max_reconnects` budget.
 
 The stream also reconnects in the same way when the server closes it without an error, asks for a reconnect, doesn't answer the subscription within 30 seconds (`const.RPC_TIMEOUT_S`), or stays silent for 11 minutes (`const.STREAM_SILENCE_LIMIT_S`). Devices report every 5 minutes, so that much silence usually means a broken stream. If every device is simply offline, the extra reconnect does no harm.
 

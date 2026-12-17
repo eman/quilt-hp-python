@@ -52,6 +52,25 @@ class TokenStore(Protocol):
         ...
 
 
+class MemoryTokenStore:
+    """Keeps tokens in memory only: they are lost when the process exits.
+
+    ``QuiltClient`` uses one when no ``token_store`` is given, so the refresh token
+    from login is kept and the session can be renewed when the IdToken expires.
+    """
+
+    def __init__(self) -> None:
+        self._tokens: dict[str, CachedTokens] = {}
+
+    async def load(self, email: str) -> CachedTokens | None:
+        """Return the tokens saved for *email*, if any."""
+        return self._tokens.get(email)
+
+    async def save(self, email: str, tokens: CachedTokens) -> None:
+        """Keep *tokens* for *email*."""
+        self._tokens[email] = tokens
+
+
 class LegacyTokenStore(Protocol):
     """Compatibility protocol for existing synchronous token stores."""
 

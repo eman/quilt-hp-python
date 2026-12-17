@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Protocol, Self, TypeVar
 from quilt_hp.auth import OtpCallback, authenticate
 from quilt_hp.const import Environment
 from quilt_hp.exceptions import QuiltAuthError, QuiltError, QuiltNotFoundError
-from quilt_hp.models.enums import FastUpdateReason
+from quilt_hp.models.enums import ComfortSettingType, FastUpdateReason, HVACMode
 from quilt_hp.services import actions as _actions
 from quilt_hp.services.account import AccountService
 from quilt_hp.services.actions import ActionService
@@ -35,6 +35,7 @@ from quilt_hp.services.streaming import NotifierStream
 from quilt_hp.services.system import SystemInformationService
 from quilt_hp.services.user import DeclaredUserType, User, UserAttributes, UserService
 from quilt_hp.tokens import (
+    MemoryTokenStore,
     TokenRefreshContext,
     TokenRefreshHooks,
     TokenRefreshPolicy,
@@ -69,7 +70,6 @@ if TYPE_CHECKING:
         ClimateMode,
         FanAngle,
         FanSpeed,
-        HVACMode,
         LedAnimation,
         LightPreset,
         LouverMode,
@@ -99,8 +99,8 @@ class QuiltClient:
 
     Args:
         email: Quilt account email address.
-        home: Optional home name filter (substring match) for multi-home
-            accounts.
+        home: Optional home name filter for multi-home accounts: the home with
+            exactly this name (case ignored), else the first whose name contains it.
         environment: API environment (default: PROD).
         snapshot_ttl_s: If > 0, cache the system snapshot for this many
             seconds. Useful for read-heavy integrations. Default: 0
@@ -122,7 +122,9 @@ class QuiltClient:
         self._home = home
         self._environment = environment
         self._snapshot_ttl_s = snapshot_ttl_s
-        self._token_store = token_store
+        # Without a store the refresh token from login would be discarded, and the session
+        # could not be renewed once the IdToken expires (~1 h).
+        self._token_store = token_store if token_store is not None else MemoryTokenStore()
         self._token_refresh_hooks = token_refresh_hooks
         self._token_refresh_policy = token_refresh_policy
         self._token: str | None = None
@@ -142,6 +144,8 @@ class QuiltClient:
         # Snapshot cache
         self._snapshot_cache: SystemSnapshot | None = None
         self._snapshot_cached_at: float = 0.0
+        # Bumped by invalidate_snapshot() so a fetch it overlaps doesn't cache its result.
+        self._snapshot_generation = 0
         # Snapshots returned per system that a caller still holds. Callers merge stream
         # updates into them, and a refetch must not undo those. Weak, so ones fetched
         # and discarded (e.g. to resolve an ID) neither pile up nor hide the one in use.
@@ -252,8 +256,7 @@ class QuiltClient:
         # Clear cached state so stale data from a prior session is never returned.
         self._system_id = None
         self._system_name = None
-        self._snapshot_cache = None
-        self._snapshot_cached_at = 0.0
+        self.invalidate_snapshot()
         self._ensure_channel()
         logger.info("Login succeeded")
 
@@ -313,7 +316,11 @@ class QuiltClient:
             raise QuiltError("No systems found for this account.")
 
         if target_home:
-            matches = [s for s in systems if target_home.lower() in s.name.lower()]
+            wanted = target_home.casefold()
+            # An exact name wins over a substring match, so "Home" never picks "Beach Home".
+            matches = [s for s in systems if s.name.casefold() == wanted] or [
+                s for s in systems if wanted in s.name.casefold()
+            ]
             if not matches:
                 names = [s.name for s in systems]
                 raise QuiltNotFoundError(f"No home matching {target_home!r}. Available: {names}")
@@ -358,9 +365,11 @@ class QuiltClient:
                     logger.debug("Snapshot cache hit for system %s (filled while waiting)", sid)
                     return self._snapshot_cache
                 logger.debug("Snapshot cache miss for system %s", sid)
+                generation = self._snapshot_generation
                 snapshot = await self._fetch_snapshot(sid)
-                self._snapshot_cache = snapshot
-                self._snapshot_cached_at = time.monotonic()
+                if generation == self._snapshot_generation:
+                    self._snapshot_cache = snapshot
+                    self._snapshot_cached_at = time.monotonic()
                 return snapshot
 
         return await self._fetch_snapshot(sid)
@@ -438,10 +447,19 @@ class QuiltClient:
         return await self._require_hds().get_software_update_info(info_id)
 
     def invalidate_snapshot(self) -> None:
-        """Discard the cached snapshot so the next call fetches fresh data."""
+        """Discard the cached snapshot so the next call fetches fresh data.
+
+        A fetch already in progress still returns its result, but doesn't cache it.
+        """
         logger.debug("Invalidating snapshot cache")
         self._snapshot_cache = None
         self._snapshot_cached_at = 0.0
+        self._snapshot_generation += 1
+
+    def _written[T](self, result: T) -> T:
+        """Return a write's result after dropping the cached snapshot it made stale."""
+        self.invalidate_snapshot()
+        return result
 
     async def get_diagnostics(self, system_id: str | None = None) -> SystemDiagnostics:
         """Fetch the installer-style diagnostic view for a system.
@@ -476,16 +494,38 @@ class QuiltClient:
         Args:
             space: A ``Space`` object (no snapshot lookup needed) **or** a
                    space ID string (snapshot is fetched to resolve the object).
+
+        A room turned on from Standby takes the setpoints it doesn't get here from its
+        Active comfort setting (see ``HomeDatastoreService.update_space``); the snapshot
+        is fetched to find it.
+
+        Raises:
+            ValueError: if a setpoint is given for DRY mode, which has none.
         """
         hds = self._require_hds()
         space = await self._resolve_snapshot_item(
             space, items=lambda snapshot: snapshot.spaces, kind="Space"
         )
-        return await hds.update_space(
-            space,
-            mode=mode,
-            heat_setpoint_c=heat_setpoint_c,
-            cool_setpoint_c=cool_setpoint_c,
+        active_preset = None
+        turning_on = (mode if mode is not None else space.controls.hvac_mode) != HVACMode.STANDBY
+        if turning_on and space.controls.has_standby_sentinel_setpoints:
+            snapshot = await self.get_snapshot()
+            active_preset = next(
+                (
+                    cs
+                    for cs in snapshot.comfort_settings_for_space(space)
+                    if cs.type == ComfortSettingType.ACTIVE
+                ),
+                None,
+            )
+        return self._written(
+            await hds.update_space(
+                space,
+                mode=mode,
+                heat_setpoint_c=heat_setpoint_c,
+                cool_setpoint_c=cool_setpoint_c,
+                active_preset=active_preset,
+            )
         )
 
     async def set_space_settings(
@@ -506,10 +546,12 @@ class QuiltClient:
         space = await self._resolve_snapshot_item(
             space, items=lambda snapshot: snapshot.spaces, kind="Space"
         )
-        return await hds.update_space_settings(
-            space,
-            unoccupied_timeout_s=unoccupied_timeout_s,
-            occupied_timeout_s=occupied_timeout_s,
+        return self._written(
+            await hds.update_space_settings(
+                space,
+                unoccupied_timeout_s=unoccupied_timeout_s,
+                occupied_timeout_s=occupied_timeout_s,
+            )
         )
 
     # --- Dial (controller) settings ---
@@ -575,14 +617,16 @@ class QuiltClient:
             items=lambda snapshot: snapshot.indoor_units,
             kind="Indoor unit",
         )
-        return await hds.update_indoor_unit(
-            idu,
-            fan_speed=fan_speed,
-            louver_mode=louver_mode,
-            louver_position=louver_position,
-            led_color_code=led_color_code,
-            led_brightness=led_brightness,
-            led_animation=led_animation,
+        return self._written(
+            await hds.update_indoor_unit(
+                idu,
+                fan_speed=fan_speed,
+                louver_mode=louver_mode,
+                louver_position=louver_position,
+                led_color_code=led_color_code,
+                led_brightness=led_brightness,
+                led_animation=led_animation,
+            )
         )
 
     async def set_indoor_unit_settings(
@@ -614,13 +658,15 @@ class QuiltClient:
             items=lambda snapshot: snapshot.indoor_units,
             kind="Indoor unit",
         )
-        return await hds.update_indoor_unit_settings(
-            idu,
-            fence_left_m=fence_left_m,
-            fence_right_m=fence_right_m,
-            fence_forward_m=fence_forward_m,
-            radar_height_m=radar_height_m,
-            light_brightness_default=light_brightness_default,
+        return self._written(
+            await hds.update_indoor_unit_settings(
+                idu,
+                fence_left_m=fence_left_m,
+                fence_right_m=fence_right_m,
+                fence_forward_m=fence_forward_m,
+                radar_height_m=radar_height_m,
+                light_brightness_default=light_brightness_default,
+            )
         )
 
     async def list_comfort_settings(self) -> list[ComfortSetting]:
@@ -650,13 +696,15 @@ class QuiltClient:
             items=lambda snapshot: snapshot.comfort_settings,
             kind="Comfort setting",
         )
-        return await hds.update_comfort_setting(
-            setting,
-            name=name,
-            hvac_mode=hvac_mode,
-            heat_setpoint_c=heat_setpoint_c,
-            cool_setpoint_c=cool_setpoint_c,
-            fan_speed=fan_speed,
+        return self._written(
+            await hds.update_comfort_setting(
+                setting,
+                name=name,
+                hvac_mode=hvac_mode,
+                heat_setpoint_c=heat_setpoint_c,
+                cool_setpoint_c=cool_setpoint_c,
+                fan_speed=fan_speed,
+            )
         )
 
     # --- Indoor-unit self-test (DiagnosticService) ---
@@ -703,11 +751,13 @@ class QuiltClient:
         """Create a new schedule day program from domain schedule events."""
         hds = self._require_hds()
         system_id = await self._resolve_system_id()
-        return await hds.create_schedule_day(
-            system_id=system_id,
-            space_id=space_id,
-            name=name,
-            events=events,
+        return self._written(
+            await hds.create_schedule_day(
+                system_id=system_id,
+                space_id=space_id,
+                name=name,
+                events=events,
+            )
         )
 
     async def create_schedule_week(
@@ -718,10 +768,12 @@ class QuiltClient:
         """Create a new schedule week from domain weekday mappings."""
         hds = self._require_hds()
         system_id = await self._resolve_system_id()
-        return await hds.create_schedule_week(
-            system_id=system_id,
-            space_id=space_id,
-            days=days,
+        return self._written(
+            await hds.create_schedule_week(
+                system_id=system_id,
+                space_id=space_id,
+                days=days,
+            )
         )
 
     async def update_schedule_week(
@@ -733,16 +785,19 @@ class QuiltClient:
         """Update an existing schedule week with domain weekday mappings."""
         hds = self._require_hds()
         system_id = await self._resolve_system_id()
-        return await hds.update_schedule_week(
-            schedule_week_id=schedule_week_id,
-            system_id=system_id,
-            space_id=space_id,
-            days=days,
+        return self._written(
+            await hds.update_schedule_week(
+                schedule_week_id=schedule_week_id,
+                system_id=system_id,
+                space_id=space_id,
+                days=days,
+            )
         )
 
     async def delete_schedule_day(self, schedule_day_id: str) -> None:
         """Delete a schedule day program."""
         await self._require_hds().delete_schedule_day(schedule_day_id)
+        self.invalidate_snapshot()
 
     async def update_schedule_day(
         self,
@@ -754,17 +809,20 @@ class QuiltClient:
         """Update an existing schedule day using domain schedule events."""
         hds = self._require_hds()
         system_id = await self._resolve_system_id()
-        return await hds.update_schedule_day(
-            schedule_day_id=schedule_day_id,
-            system_id=system_id,
-            space_id=space_id,
-            name=name,
-            events=events,
+        return self._written(
+            await hds.update_schedule_day(
+                schedule_day_id=schedule_day_id,
+                system_id=system_id,
+                space_id=space_id,
+                name=name,
+                events=events,
+            )
         )
 
     async def delete_schedule_week(self, schedule_week_id: str) -> None:
         """Delete a schedule week."""
         await self._require_hds().delete_schedule_week(schedule_week_id)
+        self.invalidate_snapshot()
 
     async def set_schedule_execution(self, paused: bool) -> None:
         """Globally pause or resume all schedules for the primary location.
@@ -782,6 +840,7 @@ class QuiltClient:
             system_id=loc.system_id,
             paused=paused,
         )
+        self.invalidate_snapshot()
 
     # --- Energy ---
 
@@ -960,6 +1019,10 @@ class QuiltClient:
 
         Accepts ``ClimateMode`` (including ``AWAY``) or the familiar ``HVACMode``
         (``STANDBY`` means off).
+
+        As in the app, this also writes the mode into the comfort preset each room is on, so
+        it comes back whenever that preset is applied again. ``set_space()`` changes only
+        the room.
         """
         return await self._submit(
             lambda t: _actions.build_mode(t, mode), rooms, indoor_units, whole_house, system_id
@@ -975,7 +1038,11 @@ class QuiltClient:
         whole_house: bool = False,
         system_id: str | None = None,
     ) -> ActionOutcome:
-        """Set heating and/or cooling setpoints (°C)."""
+        """Set heating and/or cooling setpoints (°C).
+
+        As in the app, this also writes them into the comfort preset each room is on, so they
+        come back whenever that preset is applied again. ``set_space()`` changes only the room.
+        """
         return await self._submit(
             lambda t: _actions.build_temperatures(t, heat_c, cool_c),
             rooms,

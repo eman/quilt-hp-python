@@ -23,15 +23,18 @@ from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp._proto import quilt_notifier_pb2 as notifier
 from quilt_hp._proto import quilt_notifier_pb2_grpc as notifier_grpc
 from quilt_hp.const import RPC_TIMEOUT_S, STREAM_SILENCE_LIMIT_S
-from quilt_hp.exceptions import QuiltStreamError
+from quilt_hp.exceptions import QuiltAuthError, QuiltStreamError
+from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import NotificationType
 from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.outdoor_unit import OutdoorUnit
 from quilt_hp.models.qsm import QuiltSmartModule
+from quilt_hp.models.schedule import ScheduleDay, ScheduleWeek
 from quilt_hp.models.sensor import ControllerRemoteSensor, RemoteSensor
 from quilt_hp.models.software_update import SoftwareUpdateInfo
 from quilt_hp.models.space import Space
+from quilt_hp.models.system import Location
 from quilt_hp.tokens import TokenRefreshContext, TokenRefreshReason, invoke_refresh_callback
 
 logger = logging.getLogger(__name__)
@@ -50,10 +53,15 @@ QsmCallback = Callable[[QuiltSmartModule], Awaitable[None] | None]
 RemoteSensorCallback = Callable[[RemoteSensor], Awaitable[None] | None]
 ControllerRemoteSensorCallback = Callable[[ControllerRemoteSensor], Awaitable[None] | None]
 SoftwareUpdateInfoCallback = Callable[[SoftwareUpdateInfo], Awaitable[None] | None]
+ComfortSettingCallback = Callable[[ComfortSetting], Awaitable[None] | None]
+ScheduleDayCallback = Callable[[ScheduleDay], Awaitable[None] | None]
+ScheduleWeekCallback = Callable[[ScheduleWeek], Awaitable[None] | None]
+LocationCallback = Callable[[Location], Awaitable[None] | None]
 ErrorCallback = Callable[[Exception], Awaitable[None] | None]
 # Called with (entity kind, entity id) when the server reports an object deleted. Kinds match
 # StreamEvent attribute names: "space", "indoor_unit", "outdoor_unit", "controller", "qsm",
-# "remote_sensor", "controller_remote_sensor", "software_update_info".
+# "remote_sensor", "controller_remote_sensor", "software_update_info", "comfort_setting",
+# "schedule_day", "schedule_week", "location".
 DeleteCallback = Callable[[str, str], Awaitable[None] | None]
 ConnectedCallback = Callable[[], Awaitable[None] | None]
 
@@ -85,7 +93,28 @@ _DIFF_MODELS: dict[str, tuple[str, Any]] = {
     "remote_sensor": ("remote_sensor", RemoteSensor),
     "controller_remote_sensor": ("controller_remote_sensor", ControllerRemoteSensor),
     "software_update_info": ("software_update_info", SoftwareUpdateInfo),
+    "comfort_setting": ("comfort_setting", ComfortSetting),
+    "schedule_day": ("schedule_day", ScheduleDay),
+    "schedule_week": ("schedule_week", ScheduleWeek),
+    "location": ("location", Location),
 }
+
+
+def _merge_diff(into: Any, newer: Any) -> None:
+    """Merge a newer sparse diff into an older one of the same entity.
+
+    Like protobuf ``MergeFrom`` (fields the newer diff carries win, sub-messages merge),
+    except that a list or map the newer diff carries replaces the older one instead of
+    being appended to, as it does when a diff is applied to a snapshot.
+    """
+    for fd, value in newer.ListFields():
+        if fd.is_repeated:
+            into.ClearField(fd.name)
+            getattr(into, fd.name).MergeFrom(value)
+        elif fd.message_type is not None:
+            _merge_diff(getattr(into, fd.name), value)
+        else:
+            setattr(into, fd.name, value)
 
 
 def _make_subscribe_request(topics: list[str]) -> notifier.SubscribeRequest:
@@ -127,8 +156,14 @@ class StreamEvent:
     remote_sensor: RemoteSensor | None = None
     controller_remote_sensor: ControllerRemoteSensor | None = None
     software_update_info: SoftwareUpdateInfo | None = None
+    comfort_setting: ComfortSetting | None = None
+    schedule_day: ScheduleDay | None = None
+    schedule_week: ScheduleWeek | None = None
+    location: Location | None = None
     raw_bytes: bytes | None = None
     notification_type: NotificationType = NotificationType.UPDATED
+    diff_proto: Any = field(default=None, repr=False)
+    """The decoded wire diff the entity was built from (e.g. an ``hds.Space``)."""
     system_version: int | None = None
     """``Notification.system_version``. The server sends 0 for every event observed (2026-10),
     so this is None in practice; use ``QuiltClient.get_system_version()`` instead."""
@@ -140,6 +175,7 @@ class _PendingDispatch:
     callbacks: tuple[_AnyCallback, ...]
     error_message: str
     task: asyncio.Task[None]
+    proto: Any = None
 
 
 @dataclass
@@ -173,7 +209,8 @@ class NotifierStream:
             reconnect. Doubles on each subsequent attempt, capped at 60 s.
             Default: ``1.0``.
         debounce_s: Quiet period in seconds for coalescing updates by entity
-            type and ID before dispatching the latest event. Default: ``0.0``
+            type and ID. Updates to one entity within the period are merged and
+            dispatched once, so no field they carry is lost. Default: ``0.0``
             (dispatch immediately).
     """
 
@@ -193,6 +230,10 @@ class NotifierStream:
     _rs_callbacks: list[RemoteSensorCallback] = field(default_factory=list, init=False)
     _crs_callbacks: list[ControllerRemoteSensorCallback] = field(default_factory=list, init=False)
     _sui_callbacks: list[SoftwareUpdateInfoCallback] = field(default_factory=list, init=False)
+    _cs_callbacks: list[ComfortSettingCallback] = field(default_factory=list, init=False)
+    _day_callbacks: list[ScheduleDayCallback] = field(default_factory=list, init=False)
+    _week_callbacks: list[ScheduleWeekCallback] = field(default_factory=list, init=False)
+    _loc_callbacks: list[LocationCallback] = field(default_factory=list, init=False)
     _error_callbacks: list[ErrorCallback] = field(default_factory=list, init=False)
     _delete_callbacks: list[DeleteCallback] = field(default_factory=list, init=False)
     _connected_callbacks: list[ConnectedCallback] = field(default_factory=list, init=False)
@@ -301,6 +342,22 @@ class NotifierStream:
     def on_software_update_info(self, callback: SoftwareUpdateInfoCallback) -> Unsubscribe:
         """Register callback for SoftwareUpdateInfo change events."""
         return self._register(self._sui_callbacks, callback)
+
+    def on_comfort_setting_update(self, callback: ComfortSettingCallback) -> Unsubscribe:
+        """Register callback for comfort preset changes (sent as the whole preset)."""
+        return self._register(self._cs_callbacks, callback)
+
+    def on_schedule_day_update(self, callback: ScheduleDayCallback) -> Unsubscribe:
+        """Register callback for schedule day changes (sent as the whole day)."""
+        return self._register(self._day_callbacks, callback)
+
+    def on_schedule_week_update(self, callback: ScheduleWeekCallback) -> Unsubscribe:
+        """Register callback for schedule week changes (sent as the whole week)."""
+        return self._register(self._week_callbacks, callback)
+
+    def on_location_update(self, callback: LocationCallback) -> Unsubscribe:
+        """Register callback for location changes, e.g. schedules paused or resumed."""
+        return self._register(self._loc_callbacks, callback)
 
     def on_delete(self, callback: DeleteCallback) -> Unsubscribe:
         """Register a callback for deleted objects, called with ``(kind, entity_id)``.
@@ -416,7 +473,8 @@ class NotifierStream:
             event.raw_bytes = payload
             return event
         attr, model = _DIFF_MODELS[which]
-        setattr(event, attr, model.from_proto(getattr(diff, which)))
+        event.diff_proto = getattr(diff, which)
+        setattr(event, attr, model.from_proto(event.diff_proto))
         return event
 
     async def _dispatch_delete(self, parsed: StreamEvent) -> None:
@@ -470,19 +528,30 @@ class NotifierStream:
         entity: T,
         callbacks: Sequence[Callable[[T], Awaitable[None] | None]],
         error_message: str,
+        proto: Any = None,
     ) -> None:
         key = (entity_type, str(getattr(cast("Any", entity), "id", "")))
         callback_snapshot = tuple(cast("Sequence[_AnyCallback]", callbacks))
+        value: Any = entity
         async with self._pending_dispatch_lock:
             existing = self._pending_dispatches.get(key)
             if existing is not None:
                 existing.task.cancel()
+                # Diffs are sparse: the pending one may carry fields this one doesn't, so
+                # combine them rather than drop it.
+                if existing.proto is not None and proto is not None:
+                    merged = type(existing.proto)()
+                    merged.CopyFrom(existing.proto)
+                    _merge_diff(merged, proto)
+                    proto = merged
+                    value = type(entity).from_proto(merged)  # type: ignore[attr-defined]
             task = asyncio.create_task(self._dispatch_debounced(key))
             self._pending_dispatches[key] = _PendingDispatch(
-                value=entity,
+                value=value,
                 callbacks=callback_snapshot,
                 error_message=error_message,
                 task=task,
+                proto=proto,
             )
 
     async def _cancel_pending_dispatches(self) -> None:
@@ -500,11 +569,12 @@ class NotifierStream:
         entity: T,
         callbacks: Sequence[Callable[[T], Awaitable[None] | None]],
         error_message: str,
+        proto: Any = None,
     ) -> None:
         if self._debounce_s <= 0:
             await self._invoke_callbacks(callbacks, entity, error_message)
             return
-        await self._queue_debounced_dispatch(entity_type, entity, callbacks, error_message)
+        await self._queue_debounced_dispatch(entity_type, entity, callbacks, error_message, proto)
 
     async def _dispatch_parsed_event(self, parsed: StreamEvent) -> None:
         # DELETED carries the deleted object itself; CHILD_DELETED arrives on the parent's topic
@@ -516,7 +586,11 @@ class NotifierStream:
             return
         if parsed.space is not None:
             await self._dispatch_entity(
-                "space", parsed.space, self._space_callbacks, "Error in space callback"
+                "space",
+                parsed.space,
+                self._space_callbacks,
+                "Error in space callback",
+                parsed.diff_proto,
             )
         if parsed.indoor_unit is not None:
             await self._dispatch_entity(
@@ -524,6 +598,7 @@ class NotifierStream:
                 parsed.indoor_unit,
                 self._idu_callbacks,
                 "Error in indoor unit callback",
+                parsed.diff_proto,
             )
         if parsed.outdoor_unit is not None:
             await self._dispatch_entity(
@@ -531,6 +606,7 @@ class NotifierStream:
                 parsed.outdoor_unit,
                 self._odu_callbacks,
                 "Error in outdoor unit callback",
+                parsed.diff_proto,
             )
         if parsed.controller is not None:
             await self._dispatch_entity(
@@ -538,10 +614,15 @@ class NotifierStream:
                 parsed.controller,
                 self._ctrl_callbacks,
                 "Error in controller callback",
+                parsed.diff_proto,
             )
         if parsed.qsm is not None:
             await self._dispatch_entity(
-                "qsm", parsed.qsm, self._qsm_callbacks, "Error in QSM callback"
+                "qsm",
+                parsed.qsm,
+                self._qsm_callbacks,
+                "Error in QSM callback",
+                parsed.diff_proto,
             )
         if parsed.remote_sensor is not None:
             await self._dispatch_entity(
@@ -549,6 +630,7 @@ class NotifierStream:
                 parsed.remote_sensor,
                 self._rs_callbacks,
                 "Error in remote sensor callback",
+                parsed.diff_proto,
             )
         if parsed.controller_remote_sensor is not None:
             await self._dispatch_entity(
@@ -556,6 +638,7 @@ class NotifierStream:
                 parsed.controller_remote_sensor,
                 self._crs_callbacks,
                 "Error in controller remote sensor callback",
+                parsed.diff_proto,
             )
         if parsed.software_update_info is not None:
             await self._dispatch_entity(
@@ -563,7 +646,23 @@ class NotifierStream:
                 parsed.software_update_info,
                 self._sui_callbacks,
                 "Error in software update info callback",
+                parsed.diff_proto,
             )
+        for kind, callbacks in (
+            ("comfort_setting", self._cs_callbacks),
+            ("schedule_day", self._day_callbacks),
+            ("schedule_week", self._week_callbacks),
+            ("location", self._loc_callbacks),
+        ):
+            entity = getattr(parsed, kind)
+            if entity is not None:
+                await self._dispatch_entity(
+                    kind,
+                    entity,
+                    cast("Sequence[Callable[[Any], Awaitable[None] | None]]", callbacks),
+                    f"Error in {kind.replace('_', ' ')} callback",
+                    parsed.diff_proto,
+                )
 
     async def _run_one_stream(self) -> None:
         """Run a single stream connection until it ends or errors."""
@@ -586,6 +685,13 @@ class NotifierStream:
                 try:
                     response = await self._next_response(responses, answered=answered)
                 except StopAsyncIteration:
+                    return
+                except asyncio.CancelledError:
+                    # stop() cancels the call, which gRPC reports as CancelledError here.
+                    # Unless this task itself is being cancelled, that is a normal end.
+                    task = asyncio.current_task()
+                    if self._running or (task is not None and task.cancelling()):
+                        raise
                     return
                 if not answered:
                     # Opening the call proves nothing: the server answers every subscription.
@@ -686,6 +792,8 @@ class NotifierStream:
         """Run the stream with automatic reconnect and exponential back-off."""
         attempt = 0
         delay = self._reconnect_delay_s
+        # True after a successful token refresh until a connection proves healthy.
+        refreshed_last = False
 
         while self._running:
             self._answered_at = None
@@ -706,7 +814,10 @@ class NotifierStream:
                 if self._was_healthy():
                     attempt = 0
                     delay = self._reconnect_delay_s
+                    refreshed_last = False
                 is_unauth = exc.code() == grpc.StatusCode.UNAUTHENTICATED
+                if not is_unauth:
+                    refreshed_last = False
                 can_retry = self._max_reconnects < 0 or attempt < self._max_reconnects
                 wait_s = delay
 
@@ -725,14 +836,31 @@ class NotifierStream:
                             attempt=attempt + 1,
                         )
                         await invoke_refresh_callback(self._authenticate, context)
-                    except Exception:
+                    except QuiltAuthError as refresh_exc:
+                        # The credentials were rejected: retrying can't help.
                         logger.exception("Token refresh failed; giving up stream")
-                        self._error = exc
+                        self._error = QuiltStreamError(
+                            f"Stream stopped: token refresh failed: {refresh_exc}"
+                        )
+                        self._error.__cause__ = refresh_exc
                         self._stream_state = "error"
                         break
-                    # Refresh succeeded — reconnect promptly instead of
-                    # serving the escalated back-off for routine token expiry.
-                    wait_s = 0.0
+                    except Exception as refresh_exc:
+                        # E.g. the sign-in service is unreachable for a moment: back off
+                        # and try again, within the reconnect budget.
+                        logger.warning(
+                            "Token refresh failed (%s); retrying in %.1fs (attempt %d)",
+                            refresh_exc,
+                            delay,
+                            attempt + 1,
+                        )
+                        refreshed_last = False
+                    else:
+                        # Reconnect promptly after routine token expiry, but back off if
+                        # the server rejects the fresh token too, rather than spin.
+                        if not refreshed_last:
+                            wait_s = 0.0
+                        refreshed_last = True
                 elif can_retry:
                     self._stream_state = "reconnecting"
                     details = exc.details() or ""

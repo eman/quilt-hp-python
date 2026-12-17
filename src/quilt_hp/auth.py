@@ -17,10 +17,10 @@ from typing import Protocol, cast
 import boto3
 import botocore.session
 from botocore.config import Config
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from quilt_hp.const import COGNITO_CLIENT_ID, COGNITO_REGION
-from quilt_hp.exceptions import QuiltAuthError
+from quilt_hp.exceptions import QuiltAuthError, QuiltConnectionError
 from quilt_hp.tokens import (
     CachedTokens,
     RefreshFailureAction,
@@ -89,6 +89,11 @@ def _make_cognito_client() -> _CognitoClient:
     )
 
 
+def _unreachable(exc: BotoCoreError) -> QuiltConnectionError:
+    """A network fault reaching Cognito: the credentials may well still be good."""
+    return QuiltConnectionError(f"Could not reach the Quilt sign-in service: {exc}")
+
+
 async def _do_otp_login(email: str, otp_callback: OtpCallback) -> CognitoAuthResult:
     """Full OTP flow. Returns Cognito AuthenticationResult dict."""
     loop = asyncio.get_running_loop()
@@ -109,6 +114,8 @@ async def _do_otp_login(email: str, otp_callback: OtpCallback) -> CognitoAuthRes
     except ClientError as exc:
         error = exc.response["Error"]
         raise QuiltAuthError(f"Auth failed [{error['Code']}]: {error['Message']}") from exc
+    except BotoCoreError as exc:
+        raise _unreachable(exc) from exc
 
     if resp.get("ChallengeName") != "CUSTOM_CHALLENGE":
         raise QuiltAuthError(f"Unexpected challenge: {resp.get('ChallengeName')}")
@@ -138,6 +145,8 @@ async def _do_otp_login(email: str, otp_callback: OtpCallback) -> CognitoAuthRes
         raise QuiltAuthError(
             f"OTP challenge failed [{error['Code']}]: {error['Message']}"
         ) from exc
+    except BotoCoreError as exc:
+        raise _unreachable(exc) from exc
 
     auth_result = resp2.get("AuthenticationResult")
     if not isinstance(auth_result, dict):
@@ -168,6 +177,8 @@ async def _do_refresh(refresh_token: str) -> CognitoAuthResult:
         raise QuiltAuthError(
             f"Token refresh failed [{error['Code']}]: {error['Message']}"
         ) from exc
+    except BotoCoreError as exc:
+        raise _unreachable(exc) from exc
 
 
 async def _load_tokens(token_store: TokenStoreLike, email: str) -> CachedTokens | None:
@@ -235,6 +246,12 @@ async def authenticate(
             await refresh_hooks.on_refresh_start(context)
         try:
             result = await _do_refresh(cached.refresh_token)
+        except QuiltConnectionError as exc:
+            # The refresh token wasn't rejected, the service couldn't be reached: report it,
+            # but don't ask for a new OTP (that would need the same service).
+            if refresh_hooks is not None:
+                await refresh_hooks.on_refresh_failure(context, exc)
+            raise
         except (QuiltAuthError, ClientError) as exc:
             if refresh_hooks is not None:
                 await refresh_hooks.on_refresh_failure(context, exc)

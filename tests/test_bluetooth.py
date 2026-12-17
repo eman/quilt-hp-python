@@ -533,8 +533,9 @@ async def test_resync_keeps_actions_blocked_when_reconnect_fails(
         raise OSError("out of range")
 
     dial._client.connect = _fail
-    with pytest.raises(OSError, match="out of range"):
+    with pytest.raises(QuiltBluetoothError, match="out of range") as raised:
         await dial.connect()
+    assert isinstance(raised.value.__cause__, OSError)
     with pytest.raises(QuiltBluetoothError, match="resynchronize"):
         await dial.set_mode(ClimateMode.HEAT)
 
@@ -578,3 +579,25 @@ async def test_reconnect_waits_for_an_in_flight_action(
     # The timed-out action flagged the *old* session; the new one is clean.
     await dial.set_mode(ClimateMode.HEAT)
     assert len(dial._client.written) == 2
+
+
+async def test_read_failure_is_bluetooth_error(fake_bleak: Any) -> None:
+    async with BluetoothControlClient("AA:BB") as dial:
+
+        async def _gone(_uuid: str) -> bytes:
+            raise OSError("link lost")
+
+        dial._client.read_gatt_char = _gone
+        with pytest.raises(QuiltBluetoothError, match="climate state"):
+            await dial.read_climate_state()
+
+
+async def test_write_failure_is_bluetooth_error(fake_bleak: Any) -> None:
+    async with BluetoothControlClient("AA:BB") as dial:
+
+        async def _gone(_uuid: str, _data: bytes) -> None:
+            raise OSError("link lost")
+
+        dial._client.write_gatt_char = _gone
+        with pytest.raises(QuiltBluetoothError, match="link lost"):
+            await dial.set_mode(ClimateMode.HEAT)

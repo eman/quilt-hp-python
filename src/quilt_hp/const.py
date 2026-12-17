@@ -68,6 +68,11 @@ UNKNOWN_SCHEDULE_SORT_ORDER_SENTINEL: int = 2_147_483_647
 STANDBY_HEAT_SENTINEL_C: float = 8.0
 STANDBY_COOL_SENTINEL_C: float = 40.0
 
+# Setpoints used when a room is turned on from Standby (whose stored setpoints are the
+# sentinels above) and it has no usable Active preset to take them from.
+DEFAULT_HEAT_SETPOINT_C: float = 20.0
+DEFAULT_COOL_SETPOINT_C: float = 26.0
+
 # How long after its last state report an indoor unit or Dial still counts as online.
 # An idle system reports every 300 s (measured live 2026-12), with reports up to ~8 s old on
 # arrival, so a 5-minute limit marks healthy devices offline just before each report. This
