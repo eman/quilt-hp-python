@@ -206,3 +206,23 @@ def test_missing_values_print_as_na() -> None:
     reporting = MagicMock()
     reporting.state.updated_at = datetime.now(UTC)
     assert cli_main._reported(reporting, 20.0) == 20.0
+
+
+async def test_tui_follows_topics_of_a_newly_adopted_snapshot() -> None:
+    """A schedule day created after the stream started must be subscribed on refresh."""
+    from types import SimpleNamespace
+
+    from quilt_hp.cli.tui.app import QuiltApp
+
+    snap = _system()
+    stream = NotifierStream.create(MagicMock(), [t for t in snap.stream_topics() if "d1" not in t])
+    stream.subscribe = MagicMock(return_value="subscribe-coro")  # type: ignore[method-assign]
+    app = SimpleNamespace(_stream=stream, run_worker=MagicMock())
+    QuiltApp._follow_new_topics(app, snap)  # type: ignore[arg-type]
+    stream.subscribe.assert_called_once_with(["hds/schedule_day/d1"])
+    app.run_worker.assert_called_once()
+
+    app.run_worker.reset_mock()
+    stream._topics.append("hds/schedule_day/d1")
+    QuiltApp._follow_new_topics(app, snap)  # type: ignore[arg-type]
+    app.run_worker.assert_not_called()

@@ -34,7 +34,7 @@ from quilt_hp.models.schedule import ScheduleDay, ScheduleWeek
 from quilt_hp.models.sensor import ControllerRemoteSensor, RemoteSensor
 from quilt_hp.models.software_update import SoftwareUpdateInfo
 from quilt_hp.models.space import Space
-from quilt_hp.models.system import Location
+from quilt_hp.models.system import _SNAPSHOT_LISTS, Location, SystemSnapshot
 from quilt_hp.tokens import TokenRefreshContext, TokenRefreshReason, invoke_refresh_callback
 
 logger = logging.getLogger(__name__)
@@ -100,30 +100,38 @@ _DIFF_MODELS: dict[str, tuple[str, Any]] = {
 }
 
 
-# Sent whole on the stream (and replaced whole by the snapshot): a debounced update keeps only
-# the latest copy, since merging could resurrect what the newer one removed.
-_WHOLE_OBJECT_KINDS = frozenset(
-    {"comfort_setting", "schedule_day", "schedule_week", "location", "software_update_info"}
-)
+# The snapshot method that merges an update of each kind (see _coalesce).
+_APPLY_METHODS = {
+    "space": "apply_space",
+    "indoor_unit": "apply_indoor_unit",
+    "outdoor_unit": "apply_outdoor_unit",
+    "controller": "apply_controller",
+    "qsm": "apply_qsm",
+    "remote_sensor": "apply_remote_sensor",
+    "controller_remote_sensor": "apply_controller_remote_sensor",
+    "software_update_info": "apply_software_update_info",
+    "comfort_setting": "apply_comfort_setting",
+    "schedule_day": "apply_schedule_day",
+    "schedule_week": "apply_schedule_week",
+    "location": "apply_location",
+}
 
 
-def _merge_diff(into: Any, newer: Any) -> None:
-    """Merge a newer sparse diff into an older one of the same entity.
+def _coalesce(kind: str, older: Any, newer: Any) -> Any:
+    """Combine two updates of one object into the update that stands for both.
 
-    A diff leaves out the blocks (controls, state, each report, …) that didn't change, but a
-    block it carries is complete. So, as when a diff is applied to a snapshot, each top-level
-    field the newer diff carries replaces the older one whole: a value reset to its default
-    (0, empty, a later timestamp) is then not mixed with the older block's values.
+    Uses the snapshot's own ``apply_*`` on a scratch snapshot holding ``older``, so the result
+    is what applying the two in turn would give: blocks the newer diff leaves out are kept,
+    each with its own date; a block is replaced only by a newer one; objects sent whole are
+    replaced, unless the newer copy is older.
     """
-    for fd, value in newer.ListFields():
-        if fd.is_repeated:
-            into.ClearField(fd.name)
-            getattr(into, fd.name).MergeFrom(value)
-        elif fd.message_type is not None:
-            # CopyFrom also marks an empty block present (e.g. an offline Dial's empty state).
-            getattr(into, fd.name).CopyFrom(value)
-        else:
-            setattr(into, fd.name, value)
+    model = _DIFF_MODELS[kind][1] if kind in _DIFF_MODELS else None
+    if model is None or not isinstance(older, model) or not isinstance(newer, model):
+        return newer
+    scratch = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
+    attr = _SNAPSHOT_LISTS[kind]
+    setattr(scratch, attr, [older])
+    return getattr(scratch, _APPLY_METHODS[kind])(newer)
 
 
 def _make_subscribe_request(topics: list[str]) -> notifier.SubscribeRequest:
@@ -171,8 +179,6 @@ class StreamEvent:
     location: Location | None = None
     raw_bytes: bytes | None = None
     notification_type: NotificationType = NotificationType.UPDATED
-    diff_proto: Any = field(default=None, repr=False)
-    """The decoded wire diff the entity was built from (e.g. an ``hds.Space``)."""
     system_version: int | None = None
     """``Notification.system_version``. The server sends 0 for every event observed (2026-10),
     so this is None in practice; use ``QuiltClient.get_system_version()`` instead."""
@@ -184,7 +190,6 @@ class _PendingDispatch:
     callbacks: tuple[_AnyCallback, ...]
     error_message: str
     task: asyncio.Task[None]
-    proto: Any = None
 
 
 @dataclass
@@ -416,6 +421,11 @@ class NotifierStream:
 
     # --- Subscription management ---
 
+    @property
+    def topics(self) -> tuple[str, ...]:
+        """The topics subscribed to (or to be, before start)."""
+        return tuple(self._topics)
+
     async def subscribe(self, topics: list[str]) -> None:
         """Add more topics to the subscription (before or after start)."""
         async with self._subscription_lock:
@@ -482,8 +492,7 @@ class NotifierStream:
             event.raw_bytes = payload
             return event
         attr, model = _DIFF_MODELS[which]
-        event.diff_proto = getattr(diff, which)
-        setattr(event, attr, model.from_proto(event.diff_proto))
+        setattr(event, attr, model.from_proto(getattr(diff, which)))
         return event
 
     async def _dispatch_delete(self, parsed: StreamEvent) -> None:
@@ -537,7 +546,6 @@ class NotifierStream:
         entity: T,
         callbacks: Sequence[Callable[[T], Awaitable[None] | None]],
         error_message: str,
-        proto: Any = None,
     ) -> None:
         key = (entity_type, str(getattr(cast("Any", entity), "id", "")))
         callback_snapshot = tuple(cast("Sequence[_AnyCallback]", callbacks))
@@ -546,25 +554,15 @@ class NotifierStream:
             existing = self._pending_dispatches.get(key)
             if existing is not None:
                 existing.task.cancel()
-                # Diffs are sparse: the pending one may carry fields this one doesn't, so
+                # Diffs are sparse: the pending one may carry blocks this one doesn't, so
                 # combine them rather than drop it.
-                if (
-                    existing.proto is not None
-                    and proto is not None
-                    and entity_type not in _WHOLE_OBJECT_KINDS
-                ):
-                    merged = type(existing.proto)()
-                    merged.CopyFrom(existing.proto)
-                    _merge_diff(merged, proto)
-                    proto = merged
-                    value = type(entity).from_proto(merged)  # type: ignore[attr-defined]
+                value = _coalesce(entity_type, existing.value, entity)
             task = asyncio.create_task(self._dispatch_debounced(key))
             self._pending_dispatches[key] = _PendingDispatch(
                 value=value,
                 callbacks=callback_snapshot,
                 error_message=error_message,
                 task=task,
-                proto=proto,
             )
 
     async def _cancel_pending_dispatches(self) -> None:
@@ -582,12 +580,11 @@ class NotifierStream:
         entity: T,
         callbacks: Sequence[Callable[[T], Awaitable[None] | None]],
         error_message: str,
-        proto: Any = None,
     ) -> None:
         if self._debounce_s <= 0:
             await self._invoke_callbacks(callbacks, entity, error_message)
             return
-        await self._queue_debounced_dispatch(entity_type, entity, callbacks, error_message, proto)
+        await self._queue_debounced_dispatch(entity_type, entity, callbacks, error_message)
 
     async def _dispatch_parsed_event(self, parsed: StreamEvent) -> None:
         # DELETED carries the deleted object itself; CHILD_DELETED arrives on the parent's topic
@@ -603,7 +600,6 @@ class NotifierStream:
                 parsed.space,
                 self._space_callbacks,
                 "Error in space callback",
-                parsed.diff_proto,
             )
         if parsed.indoor_unit is not None:
             await self._dispatch_entity(
@@ -611,7 +607,6 @@ class NotifierStream:
                 parsed.indoor_unit,
                 self._idu_callbacks,
                 "Error in indoor unit callback",
-                parsed.diff_proto,
             )
         if parsed.outdoor_unit is not None:
             await self._dispatch_entity(
@@ -619,7 +614,6 @@ class NotifierStream:
                 parsed.outdoor_unit,
                 self._odu_callbacks,
                 "Error in outdoor unit callback",
-                parsed.diff_proto,
             )
         if parsed.controller is not None:
             await self._dispatch_entity(
@@ -627,7 +621,6 @@ class NotifierStream:
                 parsed.controller,
                 self._ctrl_callbacks,
                 "Error in controller callback",
-                parsed.diff_proto,
             )
         if parsed.qsm is not None:
             await self._dispatch_entity(
@@ -635,7 +628,6 @@ class NotifierStream:
                 parsed.qsm,
                 self._qsm_callbacks,
                 "Error in QSM callback",
-                parsed.diff_proto,
             )
         if parsed.remote_sensor is not None:
             await self._dispatch_entity(
@@ -643,7 +635,6 @@ class NotifierStream:
                 parsed.remote_sensor,
                 self._rs_callbacks,
                 "Error in remote sensor callback",
-                parsed.diff_proto,
             )
         if parsed.controller_remote_sensor is not None:
             await self._dispatch_entity(
@@ -651,7 +642,6 @@ class NotifierStream:
                 parsed.controller_remote_sensor,
                 self._crs_callbacks,
                 "Error in controller remote sensor callback",
-                parsed.diff_proto,
             )
         if parsed.software_update_info is not None:
             await self._dispatch_entity(
@@ -659,7 +649,6 @@ class NotifierStream:
                 parsed.software_update_info,
                 self._sui_callbacks,
                 "Error in software update info callback",
-                parsed.diff_proto,
             )
         for kind, callbacks in (
             ("comfort_setting", self._cs_callbacks),
@@ -674,7 +663,6 @@ class NotifierStream:
                     entity,
                     cast("Sequence[Callable[[Any], Awaitable[None] | None]]", callbacks),
                     f"Error in {kind.replace('_', ' ')} callback",
-                    parsed.diff_proto,
                 )
 
     async def _run_one_stream(self) -> None:

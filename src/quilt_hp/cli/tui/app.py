@@ -122,6 +122,21 @@ class QuiltApp(App[None]):
         if self._snapshot is not None:
             snap.keep_newer_reports(self._snapshot)
         self._snapshot = snap
+        self._follow_new_topics(snap)
+
+    def _follow_new_topics(self, snap: SystemSnapshot) -> None:
+        """Subscribe the stream to objects the snapshot has that it doesn't follow yet.
+
+        E.g. a schedule day created since the stream started: without this its later
+        changes would never arrive.
+        """
+        stream = self._stream
+        if stream is None:
+            return
+        known = set(stream.topics)
+        new = [t for t in snap.stream_topics() if t not in known]
+        if new:
+            self.run_worker(stream.subscribe(new), group="stream-topics")
 
     def watch_use_f(self, use_f: bool) -> None:
         """Persist the °C/°F preference and re-render every stacked screen."""

@@ -19,9 +19,11 @@ from quilt_hp._proto import quilt_notifier_pb2 as notifier
 from quilt_hp._proto import quilt_notifier_pb2_grpc as notifier_grpc
 from quilt_hp.client import QuiltClient
 from quilt_hp.exceptions import QuiltAuthError, QuiltConnectionError, QuiltStreamError
+from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import HVACMode
+from quilt_hp.models.space import Space
 from quilt_hp.models.system import SystemSnapshot
-from quilt_hp.services.streaming import NotifierStream, _merge_diff
+from quilt_hp.services.streaming import NotifierStream, _coalesce
 from quilt_hp.tokens import CachedTokens
 
 
@@ -82,15 +84,6 @@ async def test_debounce_later_field_wins() -> None:
     await asyncio.sleep(0.08)
     assert len(seen) == 1
     assert seen[0].controls.heating_setpoint_c == 21.0
-
-
-def test_merge_diff_replaces_lists() -> None:
-    older = hds.HomeDatastoreSystem(spaces=[_space(), _space()])
-    older.spaces[0].settings.name = "old"
-    newer = hds.HomeDatastoreSystem(spaces=[_space()])
-    newer.spaces[0].settings.name = "new"
-    _merge_diff(older, newer)
-    assert [s.settings.name for s in older.spaces] == ["new"]
 
 
 # ─── Stream reconnect and token refresh (local gRPC server) ───────────────────
@@ -272,28 +265,6 @@ async def test_login_network_fault_is_connection_error() -> None:
         await auth.authenticate("user@example.com", lambda _email: "123456")
 
 
-def test_merge_diff_replaces_blocks_whole() -> None:
-    """A block the newer diff carries is complete: its defaults and timestamps must win."""
-    older = _space()
-    older.state.ambient_temperature_c = 21.0
-    older.state.updated_ts.FromNanoseconds(1_000_500_000_000)  # 1000.5 s
-    newer = _space()
-    newer.state.updated_ts.FromSeconds(1001)  # ambient reset to its default, 0
-    _merge_diff(older, newer)
-    assert older.state.ambient_temperature_c == 0.0
-    assert older.state.updated_ts.ToNanoseconds() == 1_001_000_000_000
-
-
-def test_merge_diff_keeps_an_empty_block_present() -> None:
-    older = hds.Controller()
-    older.state.calculated_ambient_temperature_c = 20.0
-    newer = hds.Controller()
-    newer.state.SetInParent()  # an offline Dial: state present but empty
-    _merge_diff(older, newer)
-    assert older.HasField("state")
-    assert older.state.calculated_ambient_temperature_c == 0.0
-
-
 async def test_debounce_keeps_latest_whole_schedule_day() -> None:
     """Merging would keep the events the newer copy removed."""
     stream = NotifierStream.create(MagicMock(), [], debounce_s=0.02)
@@ -315,3 +286,51 @@ async def test_debounce_keeps_latest_whole_schedule_day() -> None:
     await asyncio.sleep(0.08)
     assert len(seen) == 1
     assert seen[0].events == []
+
+
+def _dated(space: hds.Space, seconds: float) -> hds.Space:
+    space.header.updated_ts.FromNanoseconds(int(seconds * 1e9))
+    return space
+
+
+def test_coalesce_keeps_each_blocks_own_date() -> None:
+    """A state-only diff must not re-date the controls kept from an earlier diff."""
+    controls = _dated(
+        _space(hvac_mode=hds.HVAC_MODE_COOL, cooling_temperature_setpoint_c=23.0), 100
+    )
+    state = _dated(_space(), 200)
+    state.state.ambient_temperature_c = 22.5
+    merged = _coalesce("space", Space.from_proto(controls), Space.from_proto(state))
+    assert merged.controls.hvac_mode == HVACMode.COOL
+    assert merged.controls_written_at == Space.from_proto(controls).controls_written_at
+    assert merged.state.ambient_temperature_c == 22.5
+
+
+def test_coalesce_an_older_block_arriving_late_does_not_win() -> None:
+    newer = _dated(_space(hvac_mode=hds.HVAC_MODE_COOL), 200)
+    older = _dated(_space(hvac_mode=hds.HVAC_MODE_HEAT), 150)
+    merged = _coalesce("space", Space.from_proto(newer), Space.from_proto(older))
+    assert merged.controls.hvac_mode == HVACMode.COOL
+
+
+def test_coalesce_block_reset_to_defaults_wins() -> None:
+    older = _space()
+    older.state.ambient_temperature_c = 21.0
+    older.state.updated_ts.FromNanoseconds(1_000_500_000_000)  # 1000.5 s
+    newer = _space()
+    newer.state.updated_ts.FromSeconds(1001)  # ambient reset to its default, 0
+    merged = _coalesce("space", Space.from_proto(older), Space.from_proto(newer))
+    assert merged.state.ambient_temperature_c == 0.0
+    assert merged.state.updated_at == Space.from_proto(newer).state.updated_at
+
+
+def test_coalesce_keeps_an_offline_dials_empty_state() -> None:
+    older = hds.Controller()
+    older.header.object_id = "c1"
+    older.state.calculated_ambient_temperature_c = 20.0
+    older.state.updated_ts.FromSeconds(1000)
+    newer = hds.Controller()
+    newer.header.object_id = "c1"
+    newer.state.SetInParent()  # an offline Dial: state present but empty
+    merged = _coalesce("controller", Controller.from_proto(older), Controller.from_proto(newer))
+    assert merged.state_empty
