@@ -386,6 +386,10 @@ class IndoorUnitState:
 (`datetime.now(UTC) - updated_at < quilt_hp.const.DEVICE_ONLINE_WINDOW`, 11 minutes), and `IndoorUnit.led_on` returns `False`
 whenever `is_online` is `False`, even if `led_color_code` is non-zero.
 
+`fan_speed_rpm` is the actual speed. `fan_speed_setpoint_rpm` is 0 while the fan is on auto, even if
+it is running. Don't use `light_brightness_percent` to tell whether the light is on: it has been seen
+at 0 with the light on. Use `IndoorUnit.led_on`.
+
 #### `IndoorUnitPerformanceMetrics`
 
 ```python
@@ -407,6 +411,10 @@ class IndoorUnitPerformanceMetrics:
 `odu_usage_fraction` apportions an outdoor unit across the indoor units it serves; in standby it
 is an even split (0.5 / 0.5 for two units, 1.0 for one). `capacity_w` and
 `coefficient_of_performance` are 0 unless the unit is actively heating or cooling.
+
+`led_power_w` and `led_energy_j` have been seen above 0 (about 5.7 W) with the light off and a
+brightness still stored. `energy_total_j` includes `led_energy_j`, so use `hvac_energy_j` for
+heating and cooling energy.
 
 #### `IndoorUnitClimate` and `IndoorUnitTestState`
 

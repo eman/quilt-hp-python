@@ -597,7 +597,8 @@ async def update_schedule_day(
 ) -> ScheduleDay
 ```
 
-Updates an existing schedule day's name and/or events.
+Updates an existing schedule day's name and/or events. Whatever you leave out is kept, as are the
+day's light events. Pass `events=[]` to remove all events.
 
 ---
 

@@ -113,11 +113,12 @@ class IndoorUnitState:
     ambient_temperature_c: float
     ambient_humidity_percent: float
     fan_speed_rpm: float
-    fan_speed_setpoint_rpm: float
+    fan_speed_setpoint_rpm: float  # 0 while the fan is on auto, even if it is running
     presence_detection_level: float
     # Additional state fields (proto fields 2, 7, 9, 10, 13, 14)
     temperature_setpoint_c: float = 0.0
-    light_brightness_percent: float = 0.0  # device-reported actual LED brightness (field 7)
+    # Proto field 7. Seen at 0 with the light on; use IndoorUnit.led_on instead.
+    light_brightness_percent: float = 0.0
     inlet_temperature_c: float = 0.0
     outlet_temperature_c: float = 0.0
     calculated_ambient_temperature_c: float = 0.0
@@ -159,11 +160,11 @@ class IndoorUnitPerformanceMetrics:
     capacity_w: float
     coefficient_of_performance: float
     hvac_power_w: float
-    led_power_w: float
+    led_power_w: float  # not a sign that the light is on: seen at 5.7 W with it off
     hvac_mode: HVACMode
     hvac_state: HVACState
     measurement_duration_s: float = 0.0
-    energy_total_j: float = 0.0
+    energy_total_j: float = 0.0  # hvac_energy_j + led_energy_j, so it has the same flaw
     hvac_energy_j: float = 0.0
     led_energy_j: float = 0.0
     odu_usage_fraction: float = 0.0
