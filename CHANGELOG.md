@@ -41,6 +41,56 @@
   left them out. They are `None` when never reported.
 - A Dial update without Wi-Fi details no longer clears `wifi_bssid`, and a Smart Module's LED colour
   can change to 0.
+- **Turning a room on from Standby no longer targets 8 °C or 40 °C.** A room in Standby stores those
+  placeholder setpoints, and `set_space(room, mode=HEAT)` (also `quilt set` and the TUI's `m` key)
+  sent them back as the new target. The room now takes the setpoints it isn't given from its Active
+  preset, or 20 °C / 26 °C (`const.DEFAULT_HEAT_SETPOINT_C`, `DEFAULT_COOL_SETPOINT_C`) without
+  one, and is linked to that preset.
+- **With `snapshot_ttl_s`, a second change no longer undoes the first.** Writes by ID resolved the
+  object from the cached snapshot, which the earlier write had made stale. Every write now clears
+  the cache, and `invalidate_snapshot()` during a fetch is no longer undone when the fetch finishes.
+- **`debounce_s` no longer loses updates.** Stream updates carry only the fields that changed, and
+  debouncing kept only the last one for each object. Updates within the period are now merged.
+- **A client without a `token_store` can refresh its token.** The refresh token was discarded, so
+  the session ended when the IdToken expired after an hour. Tokens are now kept in memory
+  (`MemoryTokenStore`).
+- **The stream copes better with token refresh failures.** A refresh that fails for a transient
+  reason (such as a network fault) is retried after the back-off instead of stopping the stream for
+  good. Rejected credentials still stop it, now with a `QuiltStreamError`. If the server keeps
+  rejecting freshly refreshed tokens, reconnects back off instead of retrying thousands of times a
+  second.
+- **A network fault during login or token refresh raises `QuiltConnectionError`**, not a raw
+  `botocore` exception, and calls `on_refresh_failure`. So does Cognito throttling or failing
+  (`TooManyRequestsException`, `InternalErrorException`, HTTP 429/5xx), which the stream now
+  retries instead of stopping as if the credentials were rejected. It no longer falls back to asking for an
+  OTP code, since the refresh token is still valid.
+- **`home="Home"` picks the home named "Home"**, not the first one whose name contains it, such as
+  "Beach Home".
+- **Changing only a setpoint of a room in Standby keeps its preset**, such as Away. Only an explicit
+  change to Standby clears it, as documented.
+- **Setpoints given for Dry mode raise `ValueError`.** They were silently left out, and `quilt set`
+  reported success.
+- **`run_forever()` returns when `stop()` is called from another task**, instead of raising
+  `CancelledError`.
+- **Bluetooth connection, read and write failures raise `QuiltBluetoothError`**, as documented,
+  instead of the underlying `bleak` or OS error.
+- **CLI and TUI:** JSON output writes a missing (NaN) reading as `null` instead of invalid `NaN`;
+  logging in with a different `--email` no longer keeps the previous account's home; `r` on the
+  Home screen and stream recovery fetch fresh data instead of a snapshot up to 30 seconds old; a
+  fixed louver position shows its name (e.g. "Down") instead of "0°" or "1°".
+- **Comfort presets, schedules and locations now stream.** `stream_topics()` left them out and
+  the stream didn't decode them, although the server sends each change (verified live). New
+  `on_comfort_setting_update`, `on_schedule_day_update`, `on_schedule_week_update` and
+  `on_location_update` callbacks, with matching `SystemSnapshot.apply_*` methods; deletions reach
+  `on_delete` and `remove()`. The TUI follows them, and firmware-update progress too.
+- **The docs now say that `apply_mode` and `apply_temperatures` also change the room's comfort
+  preset**, as the app does (verified live), while `set_space()` changes only the room.
+- **CLI:** `quilt schedules` shows an event that isn't linked to a preset by its mode and setpoint
+  (e.g. "Heat 16.7°C") instead of "Unknown"; `quilt values` prints a missing compressor speed as
+  `n/a` instead of `NoneHz`, and an indoor unit that has never reported its state as `n/a`
+  instead of 0 °C (also `null` in JSON).
+- **Docs:** the Home Assistant example called `on_disconnected()`, which doesn't exist, and the
+  automation daemon compared modes with strings, so its warning never fired.
 
 ### Changed
 - The docs now say that `fan_speed_setpoint_rpm` is 0 on auto, and that `light_brightness_percent`,

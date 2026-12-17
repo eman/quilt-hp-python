@@ -82,6 +82,10 @@ For background on why sparse diffs require merging, see [Snapshot and stream dat
 | `on_remote_sensor_update()` | `RemoteSensor` | Merge standalone sensor diffs with `snapshot.apply_remote_sensor()` |
 | `on_controller_remote_sensor_update()` | `ControllerRemoteSensor` | Merge Dial sensor diffs with `snapshot.apply_controller_remote_sensor()` |
 | `on_software_update_info()` | `SoftwareUpdateInfo` | Observe firmware/software update records |
+| `on_comfort_setting_update()` | `ComfortSetting` | A preset changed (sent whole); merge with `snapshot.apply_comfort_setting()` |
+| `on_schedule_day_update()` | `ScheduleDay` | A schedule day changed (sent whole); merge with `snapshot.apply_schedule_day()` |
+| `on_schedule_week_update()` | `ScheduleWeek` | A schedule week changed (sent whole); merge with `snapshot.apply_schedule_week()` |
+| `on_location_update()` | `Location` | E.g. schedules paused or resumed; merge with `snapshot.apply_location()` |
 | `on_delete()` | `(kind, entity_id)` | The server deleted an object; drop it with `snapshot.remove(kind, entity_id)`. Deletions never reach the update callbacks |
 | `on_error()` | `Exception` | Handle fatal stream failure after reconnects are exhausted |
 

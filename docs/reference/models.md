@@ -115,6 +115,10 @@ stream.on_qsm_update(callback)
 stream.on_remote_sensor_update(callback)
 stream.on_controller_remote_sensor_update(callback)
 stream.on_software_update_info(callback)
+stream.on_comfort_setting_update(callback)
+stream.on_schedule_day_update(callback)
+stream.on_schedule_week_update(callback)
+stream.on_location_update(callback)
 stream.on_error(callback)       # fatal stream errors
 stream.on_connected(callback)   # fired on every successful (re)connect
 unsub()                         # detach the space callback
@@ -191,7 +195,15 @@ snapshot.apply_qsm(qsm)
 snapshot.apply_remote_sensor(sensor)
 snapshot.apply_controller_remote_sensor(sensor)
 snapshot.apply_software_update_info(info)
+snapshot.apply_comfort_setting(setting)   # presets, schedules and locations are sent whole
+snapshot.apply_schedule_day(day)
+snapshot.apply_schedule_week(week)
+snapshot.apply_location(location)
 ```
+
+`stream_topics()` includes the presets, schedule days and weeks, and locations in the snapshot. A
+schedule day or week created later has no topic yet; re-fetch the snapshot and its topics to follow
+it.
 
 A refetch can overlap a stream update and return the older device report. `get_snapshot()` keeps
 newer indoor unit and Dial telemetry merged into any snapshot from the same client that you still hold;

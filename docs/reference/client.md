@@ -58,7 +58,7 @@ Raised when authentication fails. Causes: invalid or expired OTP, Cognito API er
 class QuiltConnectionError(QuiltError): ...
 ```
 
-Raised when the library cannot connect to the Quilt gRPC API.
+Raised when the library cannot connect to the Quilt gRPC API, or cannot reach the Cognito sign-in service during login or token refresh, or finds it throttling or failing (the credentials may still be valid).
 
 ### `QuiltNotFoundError`
 
@@ -824,6 +824,11 @@ await client.apply_light(on=True, brightness_percent=40, color=RgbwColor(255, 12
   units, as the app does (the server rejects a room target for these).
 - **Whole house** expands to every room (mode, temperatures) or every indoor unit (fan, louver,
   light).
+- **Mode and temperatures change the room's comfort preset**, as in the app. `apply_mode` and
+  `apply_temperatures` also write the new mode or setpoint into the preset the room is on (for
+  example its Active preset), so the change comes back whenever that preset is applied again
+  (verified live, 2026-12). To change only the room until its next scheduled change, use
+  `set_space()`, which leaves presets alone.
 - **Light**: `brightness_percent` is 0–100; `color` is a `LightPreset` or a custom
   `RgbwColor(red, green, blue, white)` (each 0–255). Settings you leave out are unchanged.
 

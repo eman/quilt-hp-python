@@ -76,6 +76,7 @@ class _FakeSnapshot:
                     ambient_temperature_c=23.0,
                     ambient_humidity_percent=45.0,
                     temperature_setpoint_c=22.0,
+                    updated_at=self.version_at,
                 ),
                 performance_data=SimpleNamespace(
                     coil_temperature_c=12.4,

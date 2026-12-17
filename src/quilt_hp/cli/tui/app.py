@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from textual import work
 from textual.app import App
@@ -121,6 +122,21 @@ class QuiltApp(App[None]):
         if self._snapshot is not None:
             snap.keep_newer_reports(self._snapshot)
         self._snapshot = snap
+        self._follow_new_topics(snap)
+
+    def _follow_new_topics(self, snap: SystemSnapshot) -> None:
+        """Subscribe the stream to objects the snapshot has that it doesn't follow yet.
+
+        E.g. a schedule day created since the stream started: without this its later
+        changes would never arrive.
+        """
+        stream = self._stream
+        if stream is None:
+            return
+        known = set(stream.topics)
+        new = [t for t in snap.stream_topics() if t not in known]
+        if new:
+            self.run_worker(stream.subscribe(new), group="stream-topics")
 
     def watch_use_f(self, use_f: bool) -> None:
         """Persist the °C/°F preference and re-render every stacked screen."""
@@ -230,6 +246,20 @@ class QuiltApp(App[None]):
         stream.on_controller_update(self._dispatch_ctrl)
         stream.on_qsm_update(self._dispatch_qsm)
         stream.on_remote_sensor_update(self._dispatch_remote_sensor)
+        # Presets, schedules, locations and firmware updates: whole objects, merged likewise.
+        for register, apply, kind in (
+            (stream.on_comfort_setting_update, "apply_comfort_setting", "comfort_setting"),
+            (stream.on_schedule_day_update, "apply_schedule_day", "schedule_day"),
+            (stream.on_schedule_week_update, "apply_schedule_week", "schedule_week"),
+            (stream.on_location_update, "apply_location", "location"),
+            (stream.on_software_update_info, "apply_software_update_info", "software_update_info"),
+            (
+                stream.on_controller_remote_sensor_update,
+                "apply_controller_remote_sensor",
+                "controller_remote_sensor",
+            ),
+        ):
+            register(functools.partial(self._dispatch_whole, apply, kind))
         stream.on_delete(self._dispatch_delete)
         stream.on_error(self._on_stream_error)
 
@@ -263,6 +293,8 @@ class QuiltApp(App[None]):
         """Re-fetch a snapshot and restart the stream, with backoff."""
         for delay in self._STREAM_RECOVERY_DELAYS_S:
             await asyncio.sleep(delay)
+            # Updates were missed while the stream was down: fetch, don't reuse the cache.
+            self._client.invalidate_snapshot()
             try:
                 snap = await self._client.get_snapshot()
             except Exception as exc:
@@ -323,6 +355,11 @@ class QuiltApp(App[None]):
         if self._snapshot:
             qsm = self._snapshot.apply_qsm(qsm)
         self._notify_screen("qsm", qsm)
+
+    def _dispatch_whole(self, apply: str, kind: str, entity: Any) -> None:
+        if self._snapshot:
+            entity = getattr(self._snapshot, apply)(entity)
+        self._notify_screen(kind, entity)
 
     def _dispatch_remote_sensor(self, rs: RemoteSensor) -> None:
         if self._snapshot:

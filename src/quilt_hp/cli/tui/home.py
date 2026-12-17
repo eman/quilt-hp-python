@@ -405,6 +405,8 @@ class HomeScreen(Screen[None]):
 
     @work(exclusive=True, group="home-refresh")
     async def action_refresh(self) -> None:
+        # An explicit refresh must reach the server, not return the cached snapshot.
+        self._client.invalidate_snapshot()
         try:
             snap = await self._client.get_snapshot()
         except Exception as exc:

@@ -92,11 +92,13 @@ The reason is race conditions. A token that is valid at the start of a `set_spac
 
 ---
 
-## Why the refresh token is not rotated
+## Refresh token rotation
 
-When `REFRESH_TOKEN_AUTH` succeeds, Cognito returns a new `IdToken` but does not issue a new `RefreshToken`. The existing refresh token continues to work. The library preserves the existing refresh token in the updated `CachedTokens`.
+When `REFRESH_TOKEN_AUTH` succeeds, Cognito normally returns a new `IdToken` but no new `RefreshToken`, and the existing refresh token keeps working. The library then keeps the existing refresh token in the updated `CachedTokens`. If Cognito does return a new `RefreshToken` (rotation, a separate Cognito feature that Quilt's pool does not appear to use), the library saves that one instead.
 
-This is Cognito's default behaviour for the refresh flow. Rotation (issuing a new refresh token on each use) is a separate Cognito feature that Quilt's pool does not appear to use. The implication is that a `RefreshToken` has a long but finite validity period (typically weeks to months). When the refresh token eventually expires, the user must complete the OTP flow again.
+Without a `token_store`, `QuiltClient` keeps the tokens in a `MemoryTokenStore`, so the session can still be refreshed until the process exits.
+
+If Cognito can't be reached (no network, DNS failure, timeout), or is throttling or failing (`TooManyRequestsException`, `InternalErrorException`, HTTP 429 or 5xx), the library raises `QuiltConnectionError`, not `QuiltAuthError`: the refresh token is still valid, so it does not fall back to asking for a new OTP code. `on_refresh_failure` hooks are still called. The implication is that a `RefreshToken` has a long but finite validity period (typically weeks to months). When the refresh token eventually expires, the user must complete the OTP flow again.
 
 ---
 
@@ -104,6 +106,6 @@ This is Cognito's default behaviour for the refresh flow. Rotation (issuing a ne
 
 The `_AuthInterceptor` handles `UNAUTHENTICATED` on **unary RPCs** by refreshing the token and retrying the call exactly once. This works because unary calls are stateless, so the retry sends a fresh independent request.
 
-The `NotifierStream` handles `UNAUTHENTICATED` on the **bidirectional stream** by disconnecting, refreshing the token, waiting for the back-off delay, and then reconnecting. It cannot retry in place because the stream is stateful: the gRPC stream object that received `UNAUTHENTICATED` is dead. A new stream must be opened with fresh metadata.
+The `NotifierStream` handles `UNAUTHENTICATED` on the **bidirectional stream** by disconnecting, refreshing the token, and reconnecting (straight away the first time, after the back-off delay if the fresh token is rejected too). It cannot retry in place because the stream is stateful: the gRPC stream object that received `UNAUTHENTICATED` is dead. A new stream must be opened with fresh metadata.
 
 This asymmetry is why the interceptor does not apply retry logic to streaming RPCs. `intercept_stream_stream` only injects metadata; it does not retry. The stream's reconnect loop (in `NotifierStream`) is what handles auth recovery for the streaming case.

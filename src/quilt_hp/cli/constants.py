@@ -12,12 +12,18 @@ this range.
 
 from __future__ import annotations
 
+from quilt_hp.const import DEFAULT_COOL_SETPOINT_C, DEFAULT_HEAT_SETPOINT_C
+
 SETPOINT_MIN_C = 8.0
 SETPOINT_MAX_C = 32.0
 
-# Fallbacks used when a space has no current setpoint to step from.
-DEFAULT_HEAT_SETPOINT_C = 20.0
-DEFAULT_COOL_SETPOINT_C = 26.0
+__all__ = [
+    "DEFAULT_COOL_SETPOINT_C",
+    "DEFAULT_HEAT_SETPOINT_C",
+    "SETPOINT_MAX_C",
+    "SETPOINT_MIN_C",
+    "clamp_setpoint_c",
+]
 
 
 def clamp_setpoint_c(value_c: float) -> float:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import sys
 from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
@@ -27,12 +28,25 @@ from quilt_hp.cli.store import FileStore
 from quilt_hp.client import QuiltClient
 from quilt_hp.exceptions import QuiltAuthError, QuiltError
 from quilt_hp.models.enums import FanSpeed, HVACMode, OccupancyState
+from quilt_hp.models.indoor_unit import IndoorUnit
+from quilt_hp.models.schedule import ScheduleEvent
 from quilt_hp.models.system import SystemSnapshot
 
 app = typer.Typer(help="Quilt HVAC command-line interface.")
 console = Console()
 _store = FileStore()
 _settings = SettingsStore()
+
+
+def _finite(value: Any) -> Any:
+    """``value`` with every non-finite float (NaN, ±Infinity) replaced by None."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_finite(v) for v in value]
+    return value
 
 
 def _print_json(payload: Any, **kwargs: Any) -> None:
@@ -42,7 +56,9 @@ def _print_json(payload: Any, **kwargs: Any) -> None:
     parse ``[...]`` in values as markup and soft-wrap long lines, corrupting
     the JSON.
     """
-    sys.stdout.write(json.dumps(payload, indent=2, sort_keys=True, **kwargs) + "\n")
+    # NaN/Infinity aren't JSON; a missing reading is written as null.
+    text = json.dumps(_finite(payload), indent=2, sort_keys=True, allow_nan=False, **kwargs)
+    sys.stdout.write(text + "\n")
     sys.stdout.flush()
 
 
@@ -148,7 +164,9 @@ def _resolve(email: str | None, home: str | None) -> tuple[str, str | None]:
     """
     settings = _settings.load()
     resolved_email = email or settings.email
-    resolved_home = home or settings.home
+    # The saved home belongs to the saved account: don't carry it over to another one.
+    switching = bool(email and settings.email and email != settings.email)
+    resolved_home = home or (None if switching else settings.home)
 
     # Fall back to token cache: if exactly one account has tokens, use it.
     if not resolved_email:
@@ -166,7 +184,11 @@ def _resolve(email: str | None, home: str | None) -> tuple[str, str | None]:
     # Persist newly supplied values.
     next_email = email if email and email != settings.email else None
     next_home = home if home and home != settings.home else None
-    if next_email is not None or next_home is not None:
+    if switching and not home and settings.home is not None:
+        settings.email = resolved_email
+        settings.home = None
+        _settings.save(settings)
+    elif next_email is not None or next_home is not None:
         _settings.update(email=next_email, home=next_home)
 
     return resolved_email, resolved_home
@@ -188,6 +210,15 @@ def _occupancy_name(value: int | None) -> str | None:
 
 def _fmt_c(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.1f}°C"
+
+
+def _fmt_hz(value: float | None) -> str:
+    return "n/a" if value is None else f"{value:.1f}Hz"
+
+
+def _reported[T](idu: IndoorUnit, value: T) -> T | None:
+    """``value`` from an indoor unit's state, or None if the unit never reported one."""
+    return value if idu.state.updated_at is not None else None
 
 
 def _fmt_pct(value: float | None) -> str:
@@ -274,9 +305,10 @@ def _snapshot_payload(snap: SystemSnapshot) -> dict[str, Any]:
                 "state": {
                     "hvac_mode": idu.state.hvac_mode.name,
                     "hvac_state": idu.state.hvac_state.name,
-                    "ambient_temperature_c": idu.state.ambient_temperature_c,
-                    "ambient_humidity_percent": idu.state.ambient_humidity_percent,
-                    "temperature_setpoint_c": idu.state.temperature_setpoint_c,
+                    # A unit that has never reported its state reads 0 here: it's missing.
+                    "ambient_temperature_c": _reported(idu, idu.state.ambient_temperature_c),
+                    "ambient_humidity_percent": _reported(idu, idu.state.ambient_humidity_percent),
+                    "temperature_setpoint_c": _reported(idu, idu.state.temperature_setpoint_c),
                 },
                 "performance_data": (
                     {
@@ -714,7 +746,7 @@ def values(
             for odu in value_payload["outdoor_units"]:
                 perf = odu["performance_data"] or {}
                 _plain(
-                    f"  {odu['id']} compressor={perf.get('compressor_frequency_hz')}Hz "
+                    f"  {odu['id']} compressor={_fmt_hz(perf.get('compressor_frequency_hz'))} "
                     f"ambient={_fmt_c(perf.get('ambient_temperature_c'))} "
                     f"coil={_fmt_c(perf.get('coil_temperature_c'))}"
                 )
@@ -878,6 +910,22 @@ def presets(
     _run(_presets())
 
 
+def _event_label(ev: ScheduleEvent) -> str:
+    """Describe a schedule event that isn't linked to a preset by its own mode and setpoints."""
+    mode = ev.hvac_mode
+    if mode == HVACMode.HEAT:
+        return f"Heat {_fmt_c(ev.heating_setpoint_c)}"
+    if mode == HVACMode.COOL:
+        return f"Cool {_fmt_c(ev.cooling_setpoint_c)}"
+    if mode == HVACMode.AUTO:
+        return f"Auto {_fmt_c(ev.heating_setpoint_c)}–{_fmt_c(ev.cooling_setpoint_c)}"
+    if mode == HVACMode.STANDBY:
+        return "Off"
+    if mode in (HVACMode.FAN, HVACMode.DRY):
+        return mode.name.title()
+    return "Unknown"
+
+
 @app.command()
 def schedules(
     email: str | None = typer.Option(None, envvar="QUILT_EMAIL", help="Quilt account email"),
@@ -911,7 +959,7 @@ def schedules(
 
                     for ev in day.events:
                         cs = cs_by_id.get(ev.comfort_setting_id)
-                        name = cs.name if cs else "Unknown"
+                        name = cs.name if cs else _event_label(ev)
                         console.print(
                             f"      {escape(str(ev.start_time))} → [cyan]{escape(name)}[/cyan]"
                         )
@@ -1031,12 +1079,16 @@ def set_space(
                 fan_speed = None
 
             if hvac_mode is not None or heat is not None or cool is not None:
-                await client.set_space(
-                    space.id,
-                    mode=hvac_mode,
-                    heat_setpoint_c=heat,
-                    cool_setpoint_c=cool,
-                )
+                try:
+                    await client.set_space(
+                        space.id,
+                        mode=hvac_mode,
+                        heat_setpoint_c=heat,
+                        cool_setpoint_c=cool,
+                    )
+                except ValueError as exc:  # e.g. a setpoint for Dry mode
+                    console.print(f"[red]Error: {escape(str(exc))}[/red]")
+                    raise typer.Exit(1) from None
 
             if fan_speed is not None:
                 idus = snap.indoor_units_for_space(space)

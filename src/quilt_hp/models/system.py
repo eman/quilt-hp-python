@@ -40,6 +40,10 @@ _SNAPSHOT_LISTS = {
     "remote_sensor": "remote_sensors",
     "controller_remote_sensor": "controller_remote_sensors",
     "software_update_info": "software_update_infos",
+    "comfort_setting": "comfort_settings",
+    "schedule_day": "schedule_days",
+    "schedule_week": "schedule_weeks",
+    "location": "locations",
 }
 
 # Controller fields that come from ControllerState fields 6–22 (see Controller._display_fields).
@@ -407,7 +411,8 @@ class SystemSnapshot:
 
         ``kind`` is a ``StreamEvent`` attribute name: ``"space"``, ``"indoor_unit"``,
         ``"outdoor_unit"``, ``"controller"``, ``"qsm"``, ``"remote_sensor"``,
-        ``"controller_remote_sensor"`` or ``"software_update_info"``. Later ``apply_*`` calls for
+        ``"controller_remote_sensor"``, ``"software_update_info"``, ``"comfort_setting"``,
+        ``"schedule_day"``, ``"schedule_week"`` or ``"location"``. Later ``apply_*`` calls for
         the removed object are ignored (they return the diff without re-adding it).
         """
         attr = _SNAPSHOT_LISTS.get(kind)
@@ -423,6 +428,10 @@ class SystemSnapshot:
         items = getattr(self, attr)
         kept = [item for item in items if item.id != entity_id]
         setattr(self, attr, kept)
+        if kind == "comfort_setting":
+            # A room linked to the deleted preset no longer has its type (Away, Standby, …).
+            for space in self.spaces:
+                self.enrich_space(space)
         return len(kept) != len(items)
 
     def keep_newer_reports(self, previous: SystemSnapshot) -> None:
@@ -691,13 +700,17 @@ class SystemSnapshot:
                 # state absent from the diff: keep the last reading. An empty state is different:
                 # the Dial went offline, so its old readings and timestamp must go.
                 if not ctrl.state_empty:
-                    for name in (
+                    readings = (
                         "calibrated_ambient_c",
                         "raw_thermistor_c",
                         "pcb_temperature_a_c",
                         "pcb_temperature_b_c",
                         "state_updated_at",
-                    ):
+                    )
+                    if c.state_empty and all(getattr(ctrl, n) is None for n in readings):
+                        # Still offline: this diff just doesn't carry the state.
+                        updates["state_empty"] = True
+                    for name in readings:
                         if getattr(ctrl, name) is None and getattr(c, name) is not None:
                             updates[name] = getattr(c, name)
                     if ctrl.screen_brightness is None and c.screen_brightness is not None:
@@ -893,6 +906,48 @@ class SystemSnapshot:
         self.software_update_infos.append(sui)
         return sui
 
+    def _apply_whole[T](self, kind: str, entity: T) -> T:
+        """Replace (or add) an object the stream sends whole; an older copy is ignored."""
+        entity_id = cast("Any", entity).id
+        if self._is_removed(kind, entity_id):
+            return entity
+        attr = _SNAPSHOT_LISTS[kind]
+        items: list[T] = getattr(self, attr)
+        for i, existing in enumerate(items):
+            if cast("Any", existing).id == entity_id:
+                if _newer_parts(attr, existing, entity):
+                    return existing
+                items[i] = entity
+                return entity
+        items.append(entity)
+        return entity
+
+    def apply_comfort_setting(self, setting: ComfortSetting) -> ComfortSetting:
+        """Patch a stream-updated comfort preset into the snapshot.
+
+        The stream sends presets whole, so the preset is replaced; an older copy is ignored.
+        Rooms are re-enriched, since ``Space.active_comfort_setting_type`` comes from presets.
+        """
+        result = self._apply_whole("comfort_setting", setting)
+        for space in self.spaces:
+            self.enrich_space(space)
+        return result
+
+    def apply_schedule_day(self, day: ScheduleDay) -> ScheduleDay:
+        """Patch a stream-updated schedule day (sent whole) into the snapshot."""
+        return self._apply_whole("schedule_day", day)
+
+    def apply_schedule_week(self, week: ScheduleWeek) -> ScheduleWeek:
+        """Patch a stream-updated schedule week (sent whole) into the snapshot."""
+        return self._apply_whole("schedule_week", week)
+
+    def apply_location(self, location: Location) -> Location:
+        """Patch a stream-updated location (sent whole), e.g. schedules paused or resumed."""
+        result = self._apply_whole("location", location)
+        if self.locations:
+            self.timezone = self.locations[0].timezone
+        return result
+
     def odu_for_idu(self, idu: IndoorUnit) -> OutdoorUnit | None:
         """Return the OutdoorUnit connected to the given IDU, or None."""
         if not idu.outdoor_unit_id:
@@ -914,11 +969,11 @@ class SystemSnapshot:
 
         Pass the result directly to ``client.stream(topics)``.  Covers all
         rooms, indoor units, outdoor units, controllers, QSMs, remote
-        sensors, and software-update records.
+        sensors, software-update records, comfort presets, schedule days and
+        weeks, and locations.
 
-        Note: comfort settings, schedules, and locations are not delivered
-        over the notifier stream — re-fetch a snapshot to pick up changes to
-        those (e.g. after editing presets in the Quilt app).
+        A schedule day or week created after this snapshot has no topic yet:
+        re-fetch a snapshot (and its topics) to follow new ones.
         """
         topics: list[str] = []
         for space in self.rooms:
@@ -937,6 +992,14 @@ class SystemSnapshot:
             topics.append(f"hds/controller_remote_sensor/{crs.id}")
         for sui in self.software_update_infos:
             topics.append(f"hds/software_update_info/{sui.id}")
+        for cs in self.comfort_settings:
+            topics.append(f"hds/comfort_setting/{cs.id}")
+        for day in self.schedule_days:
+            topics.append(f"hds/schedule_day/{day.id}")
+        for week in self.schedule_weeks:
+            topics.append(f"hds/schedule_week/{week.id}")
+        for loc in self.locations:
+            topics.append(f"hds/location/{loc.id}")
         return topics
 
     def diagnostics(self) -> SystemDiagnostics:

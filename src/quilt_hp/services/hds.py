@@ -16,6 +16,7 @@ from google.protobuf.timestamp_pb2 import Timestamp
 
 from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp._proto import quilt_hds_pb2_grpc as hds_grpc
+from quilt_hp.const import DEFAULT_COOL_SETPOINT_C, DEFAULT_HEAT_SETPOINT_C
 from quilt_hp.exceptions import QuiltError, QuiltNotFoundError
 from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.controller import Controller
@@ -287,6 +288,7 @@ class HomeDatastoreService:
         mode: HVACMode | None = None,
         heat_setpoint_c: float | None = None,
         cool_setpoint_c: float | None = None,
+        active_preset: ComfortSetting | None = None,
     ) -> Space:
         """Update a space's HVAC mode and/or setpoints.
 
@@ -299,13 +301,42 @@ class HomeDatastoreService:
             is cleared (empty id, override=NONE). This produces plain OFF —
             the room stays off regardless of occupancy. Sending the existing
             comfort_setting_id when going to STANDBY would preserve an AWAY
-            setting and the room would still reactivate on occupancy.
+            setting and the room would still reactivate on occupancy. Other
+            edits keep the room's comfort setting, also while it is in Standby.
+
+        Turning on from Standby:
+        A room in Standby stores the 8 °C / 40 °C placeholders as its setpoints.
+            Echoing them would turn the room on with an 8 °C heating or 40 °C
+            cooling target, so when a room with those placeholders is switched to
+            another mode, setpoints not given come from ``active_preset`` (the
+            room's Active comfort setting), or else ``DEFAULT_HEAT_SETPOINT_C`` /
+            ``DEFAULT_COOL_SETPOINT_C``. The room is then linked to
+            ``active_preset``, as it is when turned on in the app.
+
+        Raises:
+            ValueError: if a setpoint is given for DRY mode, which has none.
         """
         c = snapshot_space.controls
         mode_enum = mode if mode is not None else c.hvac_mode
+        if mode_enum == HVACMode.DRY and (
+            heat_setpoint_c is not None or cool_setpoint_c is not None
+        ):
+            raise ValueError("Dry mode has no setpoint; set the mode to heat, cool or auto first.")
         mode_val = mode_enum.value or c.unknown_hvac_mode
-        heat = heat_setpoint_c if heat_setpoint_c is not None else c.heating_setpoint_c
-        cool = cool_setpoint_c if cool_setpoint_c is not None else c.cooling_setpoint_c
+        heat = c.heating_setpoint_c
+        cool = c.cooling_setpoint_c
+        cs_id = c.comfort_setting_id
+        if mode_enum != HVACMode.STANDBY and c.has_standby_sentinel_setpoints:
+            heat, cool = DEFAULT_HEAT_SETPOINT_C, DEFAULT_COOL_SETPOINT_C
+            if active_preset is not None:
+                if not active_preset.has_placeholder_setpoints:
+                    heat = active_preset.heating_setpoint_c
+                    cool = active_preset.cooling_setpoint_c
+                cs_id = active_preset.id
+        if heat_setpoint_c is not None:
+            heat = heat_setpoint_c
+        if cool_setpoint_c is not None:
+            cool = cool_setpoint_c
 
         # AUTO mode: enforce cool - heat >= 2.5°C
         if mode_enum == HVACMode.AUTO and cool - heat < 2.5:
@@ -317,11 +348,10 @@ class HomeDatastoreService:
 
         # Setting to STANDBY explicitly means "turn off" — clear the comfort
         # setting so occupancy cannot reactivate the room (i.e. not AWAY mode).
-        if mode_enum == HVACMode.STANDBY:
+        if mode == HVACMode.STANDBY:
             cs_id = ""
             cs_override = hds.COMFORT_SETTING_OVERRIDE_NONE
         else:
-            cs_id = c.comfort_setting_id
             cs_override = hds.COMFORT_SETTING_OVERRIDE_UNTIL_NEXT_SCHEDULE
 
         controls_kwargs: dict[str, object] = {

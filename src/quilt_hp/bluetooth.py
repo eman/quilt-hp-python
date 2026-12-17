@@ -191,7 +191,10 @@ class BluetoothControlClient:
                         "Could not drop the existing Dial connection; it is still connected"
                     )
             self._drain_action_responses()
-            await self._client.connect()
+            try:
+                await self._client.connect()
+            except Exception as exc:
+                raise QuiltBluetoothError(f"Failed to connect to Dial: {exc}") from exc
             try:
                 challenge = await self._client.read_gatt_char(PHYSICAL_ACCESS_CHALLENGE_UUID)
                 self._serial = bytes(challenge).decode("utf-8", "replace") or None
@@ -230,21 +233,27 @@ class BluetoothControlClient:
 
     # -- reads ---------------------------------------------------------------
 
+    async def _read(self, uuid: str, what: str) -> bytes:
+        try:
+            return bytes(await self._client.read_gatt_char(uuid))
+        except Exception as exc:
+            raise QuiltBluetoothError(f"Failed to read {what} from the Dial: {exc}") from exc
+
     async def read_climate_controls(self) -> ClimateControls:
         """The Dial's current control settings."""
-        data = await self._client.read_gatt_char(CLIMATE_CONTROLS_UUID)
+        data = await self._read(CLIMATE_CONTROLS_UUID, "climate controls")
         msg = _parse(ble.BluetoothClimateControls(), data, "climate controls")
         return ClimateControls.from_proto(msg)
 
     async def read_climate_state(self) -> ClimateState:
         """What the unit is doing right now."""
-        data = await self._client.read_gatt_char(CLIMATE_STATE_UUID)
+        data = await self._read(CLIMATE_STATE_UUID, "climate state")
         msg = _parse(ble.BluetoothClimateState(), data, "climate state")
         return ClimateState.from_proto(msg)
 
     async def read_damper_state(self) -> DamperState:
         """Ducted-zone dampers seen on this device."""
-        data = await self._client.read_gatt_char(DAMPER_STATE_UUID)
+        data = await self._read(DAMPER_STATE_UUID, "damper state")
         msg = _parse(ble.BluetoothDamperState(), data, "damper state")
         return DamperState.from_proto(msg)
 
@@ -327,6 +336,8 @@ class BluetoothControlClient:
                 self._out_of_sync = True
                 if isinstance(exc, TimeoutError):
                     raise QuiltBluetoothError("No action response from the Dial") from exc
+                if isinstance(exc, Exception) and not isinstance(exc, QuiltBluetoothError):
+                    raise QuiltBluetoothError(f"Failed to send the action: {exc}") from exc
                 raise
         response = _parse(ble.BluetoothActionResponse(), raw, "action response")
         result = enum_or(BluetoothActionResult, response.result, BluetoothActionResult.UNSPECIFIED)

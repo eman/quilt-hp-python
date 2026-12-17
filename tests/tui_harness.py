@@ -38,9 +38,13 @@ def load_snapshot() -> SystemSnapshot:
 class FakeStream:
     """Accepts callbacks and waits until stopped; tests push no events by default."""
 
-    def __init__(self) -> None:
+    def __init__(self, topics: list[str] | None = None) -> None:
         self.callbacks: dict[str, Callable[..., Any]] = {}
         self._stopped = asyncio.Event()
+        self.topics: tuple[str, ...] = tuple(topics or ())
+
+    async def subscribe(self, topics: list[str]) -> None:
+        self.topics += tuple(topics)
 
     def __getattr__(self, name: str) -> Callable[[Callable[..., Any]], None]:
         if not name.startswith("on_"):
@@ -75,7 +79,7 @@ class FakeClient:
         return self.snapshot
 
     def stream(self, topics: list[str], **_: Any) -> FakeStream:
-        return FakeStream()
+        return FakeStream(topics)
 
     async def get_energy(self, start: datetime, end: datetime) -> list[SpaceEnergyMetrics]:
         """Hourly buckets: a 7 Wh standby baseline, with cooling at 16:00 and 17:00 local."""

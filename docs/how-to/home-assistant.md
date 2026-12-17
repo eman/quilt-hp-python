@@ -225,7 +225,8 @@ class QuiltCoordinator(DataUpdateCoordinator[SystemSnapshot]):
         self._stream.on_controller_update(self._on_controller_update)
         # QSM updates provide raw radar and ALS diagnostic sensor data.
         self._stream.on_qsm_update(self._on_qsm_update)
-        self._stream.on_disconnected(lambda: _LOGGER.warning("Quilt stream disconnected"))
+        # Stream errors that end it (e.g. the refresh token was revoked) arrive here.
+        self._stream.on_error(lambda exc: _LOGGER.warning("Quilt stream stopped: %s", exc))
         await self._stream.start()
 
     def _on_space_update(self, space: Space) -> None:
