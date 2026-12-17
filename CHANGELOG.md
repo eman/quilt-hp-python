@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-17
+
+Reliability fixes for writes, stream updates and sign-in, checked against a live system; comfort
+presets, schedules and locations now stream. Code that caught `botocore` errors from login or
+token refresh should catch `QuiltConnectionError` instead.
+
 ### Fixed
 - **A refetch or late stream update no longer undoes a newer change.** `get_snapshot()`,
   `keep_newer_reports()` and the `apply_*` methods already kept newer indoor unit and Dial
