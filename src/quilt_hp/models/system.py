@@ -696,13 +696,17 @@ class SystemSnapshot:
                 # state absent from the diff: keep the last reading. An empty state is different:
                 # the Dial went offline, so its old readings and timestamp must go.
                 if not ctrl.state_empty:
-                    for name in (
+                    readings = (
                         "calibrated_ambient_c",
                         "raw_thermistor_c",
                         "pcb_temperature_a_c",
                         "pcb_temperature_b_c",
                         "state_updated_at",
-                    ):
+                    )
+                    if c.state_empty and all(getattr(ctrl, n) is None for n in readings):
+                        # Still offline: this diff just doesn't carry the state.
+                        updates["state_empty"] = True
+                    for name in readings:
                         if getattr(ctrl, name) is None and getattr(c, name) is not None:
                             updates[name] = getattr(c, name)
                     if ctrl.screen_brightness is None and c.screen_brightness is not None:

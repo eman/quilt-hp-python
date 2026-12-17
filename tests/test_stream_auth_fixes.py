@@ -334,3 +334,40 @@ def test_coalesce_keeps_an_offline_dials_empty_state() -> None:
     newer.state.SetInParent()  # an offline Dial: state present but empty
     merged = _coalesce("controller", Controller.from_proto(older), Controller.from_proto(newer))
     assert merged.state_empty
+
+
+def _ctrl(
+    seconds: int, *, ambient: float | None = None, empty_state: bool = False
+) -> hds.Controller:
+    c = hds.Controller()
+    c.header.object_id = "c1"
+    c.header.updated_ts.FromSeconds(seconds)
+    if ambient is not None:
+        c.state.calculated_ambient_temperature_c = ambient
+        c.state.updated_ts.FromSeconds(seconds)
+    if empty_state:
+        c.state.SetInParent()
+    return c
+
+
+def test_offline_dial_stays_offline_when_debounced_with_a_stateless_diff() -> None:
+    """Empty state, then a diff without state: combined must clear readings like one by one."""
+    offline = Controller.from_proto(_ctrl(200, empty_state=True))
+    renamed = _ctrl(201)
+    renamed.settings.name = "Dial"
+    merged = _coalesce("controller", offline, Controller.from_proto(renamed))
+    assert merged.state_empty
+
+    one_by_one = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
+    one_by_one.controllers = [Controller.from_proto(_ctrl(100, ambient=20.0))]
+    combined = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
+    combined.controllers = list(one_by_one.controllers)
+
+    one_by_one.apply_controller(offline)
+    one_by_one.apply_controller(Controller.from_proto(renamed))
+    combined.apply_controller(merged)
+    for snap in (one_by_one, combined):
+        dial = snap.controllers[0]
+        assert dial.calibrated_ambient_c is None
+        assert dial.state_updated_at is None
+        assert dial.state_empty
