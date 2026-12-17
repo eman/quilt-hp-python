@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -142,14 +143,66 @@ async def test_comfort_setting() -> None:
     assert _changed(proto.attributes, request.comfort_setting.attributes) == {"name"}
 
 
-async def test_schedule_event() -> None:
-    proto = hds.ScheduleDay()
-    _fill(proto.events.add())
-    request = await _sent(
-        "UpdateScheduleDay",
-        hds.ScheduleDay(),
-        lambda s: s.update_schedule_day(
-            "d", "sys", "r", events=ScheduleDay.from_proto(proto).events
-        ),
+async def _update_day(stored: hds.ScheduleDay, **changes: Any) -> hds.ScheduleDay:
+    service = HomeDatastoreService(MagicMock())
+    service._stub = MagicMock(
+        GetScheduleDay=AsyncMock(return_value=stored),
+        UpdateScheduleDay=AsyncMock(return_value=stored),
     )
-    assert _changed(proto.events[0], request.schedule_day.events[0]) == set()
+    await service.update_schedule_day("d", "sys", "r", **changes)
+    service._stub.GetScheduleDay.assert_awaited_once_with(hds.GetScheduleDayRequest(object_id="d"))
+    return service._stub.UpdateScheduleDay.await_args.args[0].schedule_day
+
+
+def _stored_day() -> hds.ScheduleDay:
+    day = hds.ScheduleDay()
+    day.attributes.name = "Weekday"
+    _fill(day.events.add())
+    _fill(day.led_events.add())
+    return day
+
+
+async def test_renaming_a_schedule_day_keeps_its_events() -> None:
+    stored = _stored_day()
+    sent = await _update_day(stored, name="Weekend")
+    assert sent.attributes.name == "Weekend"
+    assert sent.events == stored.events
+    assert sent.led_events == stored.led_events
+
+
+async def test_changing_schedule_events_keeps_the_rest() -> None:
+    stored = _stored_day()
+    events = ScheduleDay.from_proto(stored).events
+    events[0].start_s = 99
+    sent = await _update_day(stored, events=events)
+    assert _changed(stored.events[0], sent.events[0]) == {"start_s"}
+    assert sent.attributes.name == "Weekday"
+    assert sent.led_events == stored.led_events
+
+
+async def test_schedule_events_can_be_removed() -> None:
+    assert not (await _update_day(_stored_day(), events=[])).events
+
+
+async def test_overlapping_schedule_day_updates_keep_both_changes() -> None:
+    stored = _stored_day()
+
+    async def get(request: hds.GetScheduleDayRequest) -> hds.ScheduleDay:
+        copy = hds.ScheduleDay()
+        copy.CopyFrom(stored)
+        await asyncio.sleep(0)
+        return copy
+
+    async def update(request: hds.UpdateScheduleDayRequest) -> hds.ScheduleDay:
+        await asyncio.sleep(0)
+        stored.CopyFrom(request.schedule_day)
+        return stored
+
+    service = HomeDatastoreService(MagicMock())
+    service._stub = MagicMock(GetScheduleDay=get, UpdateScheduleDay=update)
+    await asyncio.gather(
+        service.update_schedule_day("d", "sys", "r", events=[]),
+        service.update_schedule_day("d", "sys", "r", name="Weekend"),
+    )
+    assert stored.attributes.name == "Weekend"
+    assert not stored.events

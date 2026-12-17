@@ -35,6 +35,7 @@ async def test_hds_success_paths(monkeypatch: pytest.MonkeyPatch) -> None:
         UpdateScheduleWeek=AsyncMock(return_value=SimpleNamespace()),
         DeleteScheduleDay=AsyncMock(return_value=None),
         DeleteScheduleWeek=AsyncMock(return_value=None),
+        GetScheduleDay=AsyncMock(return_value=hds_service.hds.ScheduleDay()),
         UpdateScheduleDay=AsyncMock(return_value=SimpleNamespace()),
         UpdateLocation=AsyncMock(return_value=None),
     )

@@ -16,6 +16,9 @@
   explicit on/off state, editing a comfort preset dropped its louver setting, and other writes
   dropped the boost mode, room description, controller type, outdoor unit port, and the fan and
   louver settings of schedule events. They are now sent back unchanged.
+- **Editing a schedule day no longer deletes its events.** `update_schedule_day()` deleted every
+  event when only the name was given, and always deleted the day's light events. It now reads the
+  stored day first and sends back what isn't being changed.
 - **The stream recovers from more failures.** It now reconnects when the server closes it without an
   error (it used to stop without calling `on_error`), asks for a reconnect, doesn't answer the
   subscription within 30 seconds, or stays silent for 11 minutes
@@ -40,6 +43,8 @@
   can change to 0.
 
 ### Changed
+- The docs now say that `fan_speed_setpoint_rpm` is 0 on auto, and that `light_brightness_percent`,
+  `led_power_w` and `energy_total_j` can be misleading about the light.
 - Requests now identify as app 1.0.35, the version the protos were last synced from, instead of
   1.0.26.
 
