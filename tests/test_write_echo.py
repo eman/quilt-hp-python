@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -181,3 +182,27 @@ async def test_changing_schedule_events_keeps_the_rest() -> None:
 
 async def test_schedule_events_can_be_removed() -> None:
     assert not (await _update_day(_stored_day(), events=[])).events
+
+
+async def test_overlapping_schedule_day_updates_keep_both_changes() -> None:
+    stored = _stored_day()
+
+    async def get(request: hds.GetScheduleDayRequest) -> hds.ScheduleDay:
+        copy = hds.ScheduleDay()
+        copy.CopyFrom(stored)
+        await asyncio.sleep(0)
+        return copy
+
+    async def update(request: hds.UpdateScheduleDayRequest) -> hds.ScheduleDay:
+        await asyncio.sleep(0)
+        stored.CopyFrom(request.schedule_day)
+        return stored
+
+    service = HomeDatastoreService(MagicMock())
+    service._stub = MagicMock(GetScheduleDay=get, UpdateScheduleDay=update)
+    await asyncio.gather(
+        service.update_schedule_day("d", "sys", "r", events=[]),
+        service.update_schedule_day("d", "sys", "r", name="Weekend"),
+    )
+    assert stored.attributes.name == "Weekend"
+    assert not stored.events

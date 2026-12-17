@@ -5,6 +5,7 @@ Async CRUD for spaces, IDUs, comfort settings, and schedules.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Callable, Sequence
@@ -99,6 +100,8 @@ class HomeDatastoreService:
             hds_grpc.HomeDatastoreServiceStub,
         )
         self._stub: _HomeDatastoreServiceStub = factory(channel)
+        # update_schedule_day reads before it writes; overlapping calls would undo each other.
+        self._schedule_day_lock = asyncio.Lock()
 
     async def get_system(self, system_id: str) -> SystemSnapshot:
         """Fetch a full system snapshot."""
@@ -730,37 +733,38 @@ class HomeDatastoreService:
         The server clears event lists that an update leaves out, so this reads the stored day
         first and sends back whatever isn't being changed, including its light events.
         """
-        logger.debug("RPC GetScheduleDay schedule_day_id=%s", schedule_day_id)
-        async with grpc_call("GetScheduleDay"):
-            current = await self._stub.GetScheduleDay(
-                hds.GetScheduleDayRequest(object_id=schedule_day_id)
+        async with self._schedule_day_lock:
+            logger.debug("RPC GetScheduleDay schedule_day_id=%s", schedule_day_id)
+            async with grpc_call("GetScheduleDay"):
+                current = await self._stub.GetScheduleDay(
+                    hds.GetScheduleDayRequest(object_id=schedule_day_id)
+                )
+            diff = hds.ScheduleDay(
+                header=hds.EntityMetadata(
+                    object_id=schedule_day_id,
+                    system_id=system_id,
+                ),
+                attributes=hds.ScheduleDayAttributes(
+                    name=name if name is not None else current.attributes.name
+                ),
+                relationships=hds.ScheduleDayRelationships(space_id=space_id),
+                events=(
+                    [_to_wire_schedule_event(event) for event in events]
+                    if events is not None
+                    else current.events
+                ),
+                led_events=current.led_events,
             )
-        diff = hds.ScheduleDay(
-            header=hds.EntityMetadata(
-                object_id=schedule_day_id,
-                system_id=system_id,
-            ),
-            attributes=hds.ScheduleDayAttributes(
-                name=name if name is not None else current.attributes.name
-            ),
-            relationships=hds.ScheduleDayRelationships(space_id=space_id),
-            events=(
-                [_to_wire_schedule_event(event) for event in events]
-                if events is not None
-                else current.events
-            ),
-            led_events=current.led_events,
-        )
-        logger.debug(
-            "RPC UpdateScheduleDay schedule_day_id=%s system_id=%s space_id=%s",
-            schedule_day_id,
-            system_id,
-            space_id,
-        )
-        async with grpc_call("UpdateScheduleDay"):
-            result = await self._stub.UpdateScheduleDay(
-                hds.UpdateScheduleDayRequest(schedule_day=diff)
+            logger.debug(
+                "RPC UpdateScheduleDay schedule_day_id=%s system_id=%s space_id=%s",
+                schedule_day_id,
+                system_id,
+                space_id,
             )
+            async with grpc_call("UpdateScheduleDay"):
+                result = await self._stub.UpdateScheduleDay(
+                    hds.UpdateScheduleDayRequest(schedule_day=diff)
+                )
         return ScheduleDay.from_proto(result)
 
     async def delete_schedule_week(self, schedule_week_id: str) -> None:
