@@ -226,3 +226,10 @@ async def test_tui_follows_topics_of_a_newly_adopted_snapshot() -> None:
     stream._topics.append("hds/schedule_day/d1")
     QuiltApp._follow_new_topics(app, snap)  # type: ignore[arg-type]
     app.run_worker.assert_not_called()
+
+
+def test_removing_a_preset_clears_the_rooms_preset_type() -> None:
+    snap = _system()
+    assert snap.spaces[0].active_comfort_setting_type == ComfortSettingType.ACTIVE
+    assert snap.remove("comfort_setting", "cs1")
+    assert snap.spaces[0].active_comfort_setting_type is None

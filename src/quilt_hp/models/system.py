@@ -428,6 +428,10 @@ class SystemSnapshot:
         items = getattr(self, attr)
         kept = [item for item in items if item.id != entity_id]
         setattr(self, attr, kept)
+        if kind == "comfort_setting":
+            # A room linked to the deleted preset no longer has its type (Away, Standby, …).
+            for space in self.spaces:
+                self.enrich_space(space)
         return len(kept) != len(items)
 
     def keep_newer_reports(self, previous: SystemSnapshot) -> None:
