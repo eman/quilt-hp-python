@@ -509,7 +509,10 @@ class QuiltClient:
         active_preset = None
         turning_on = (mode if mode is not None else space.controls.hvac_mode) != HVACMode.STANDBY
         if turning_on and space.controls.has_standby_sentinel_setpoints:
-            snapshot = await self.get_snapshot()
+            # The room's own home: it may not be the client's default one.
+            default = await self._resolve_system_id()
+            other = space.system_id if space.system_id and space.system_id != default else None
+            snapshot = await self.get_snapshot(other)
             active_preset = next(
                 (
                     cs

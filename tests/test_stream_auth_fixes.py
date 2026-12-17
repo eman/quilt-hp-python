@@ -54,18 +54,21 @@ async def test_debounce_merges_sparse_diffs() -> None:
     calls: list[object] = []
     stream.on_space_update(lambda s: calls.append(snapshot.apply_space(s)))
 
-    mode = _space(hvac_mode=hds.HVAC_MODE_COOL)
-    setpoint = _space(cooling_temperature_setpoint_c=23.0)
-    for diff in (mode, setpoint):
+    # Real diffs carry whole blocks: a controls change, then a state-only report.
+    controls = _space(hvac_mode=hds.HVAC_MODE_COOL, cooling_temperature_setpoint_c=23.0)
+    state = _space()
+    state.state.ambient_temperature_c = 22.5
+    for diff in (controls, state):
         parsed = stream._parse_event(_event(diff))
         assert parsed is not None
         await stream._dispatch_parsed_event(parsed)
     await asyncio.sleep(0.08)
 
     assert len(calls) == 1
-    controls = snapshot.spaces[0].controls
-    assert controls.hvac_mode == HVACMode.COOL
-    assert controls.cooling_setpoint_c == 23.0
+    merged = snapshot.spaces[0].controls
+    assert merged.hvac_mode == HVACMode.COOL
+    assert merged.cooling_setpoint_c == 23.0
+    assert snapshot.spaces[0].state.ambient_temperature_c == 22.5
 
 
 async def test_debounce_later_field_wins() -> None:
@@ -267,3 +270,48 @@ async def test_login_network_fault_is_connection_error() -> None:
         pytest.raises(QuiltConnectionError),
     ):
         await auth.authenticate("user@example.com", lambda _email: "123456")
+
+
+def test_merge_diff_replaces_blocks_whole() -> None:
+    """A block the newer diff carries is complete: its defaults and timestamps must win."""
+    older = _space()
+    older.state.ambient_temperature_c = 21.0
+    older.state.updated_ts.FromNanoseconds(1_000_500_000_000)  # 1000.5 s
+    newer = _space()
+    newer.state.updated_ts.FromSeconds(1001)  # ambient reset to its default, 0
+    _merge_diff(older, newer)
+    assert older.state.ambient_temperature_c == 0.0
+    assert older.state.updated_ts.ToNanoseconds() == 1_001_000_000_000
+
+
+def test_merge_diff_keeps_an_empty_block_present() -> None:
+    older = hds.Controller()
+    older.state.calculated_ambient_temperature_c = 20.0
+    newer = hds.Controller()
+    newer.state.SetInParent()  # an offline Dial: state present but empty
+    _merge_diff(older, newer)
+    assert older.HasField("state")
+    assert older.state.calculated_ambient_temperature_c == 0.0
+
+
+async def test_debounce_keeps_latest_whole_schedule_day() -> None:
+    """Merging would keep the events the newer copy removed."""
+    stream = NotifierStream.create(MagicMock(), [], debounce_s=0.02)
+    seen: list[Any] = []
+    stream.on_schedule_day_update(seen.append)
+    first = hds.ScheduleDay()
+    first.header.object_id = "d1"
+    first.events.add(start_s=3600)
+    second = hds.ScheduleDay()
+    second.header.object_id = "d1"  # all events removed
+    for day in (first, second):
+        note = hds.Notification(notification_type=hds.NOTIFICATION_TYPE_UPDATED)
+        note.payload.schedule_day.CopyFrom(day)
+        evt = notifier.NotifierEvent(topic="hds/schedule_day/d1")
+        evt.payload.value = note.SerializeToString()
+        parsed = stream._parse_event(evt)
+        assert parsed is not None
+        await stream._dispatch_parsed_event(parsed)
+    await asyncio.sleep(0.08)
+    assert len(seen) == 1
+    assert seen[0].events == []

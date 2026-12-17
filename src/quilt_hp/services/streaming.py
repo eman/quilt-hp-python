@@ -100,19 +100,28 @@ _DIFF_MODELS: dict[str, tuple[str, Any]] = {
 }
 
 
+# Sent whole on the stream (and replaced whole by the snapshot): a debounced update keeps only
+# the latest copy, since merging could resurrect what the newer one removed.
+_WHOLE_OBJECT_KINDS = frozenset(
+    {"comfort_setting", "schedule_day", "schedule_week", "location", "software_update_info"}
+)
+
+
 def _merge_diff(into: Any, newer: Any) -> None:
     """Merge a newer sparse diff into an older one of the same entity.
 
-    Like protobuf ``MergeFrom`` (fields the newer diff carries win, sub-messages merge),
-    except that a list or map the newer diff carries replaces the older one instead of
-    being appended to, as it does when a diff is applied to a snapshot.
+    A diff leaves out the blocks (controls, state, each report, …) that didn't change, but a
+    block it carries is complete. So, as when a diff is applied to a snapshot, each top-level
+    field the newer diff carries replaces the older one whole: a value reset to its default
+    (0, empty, a later timestamp) is then not mixed with the older block's values.
     """
     for fd, value in newer.ListFields():
         if fd.is_repeated:
             into.ClearField(fd.name)
             getattr(into, fd.name).MergeFrom(value)
         elif fd.message_type is not None:
-            _merge_diff(getattr(into, fd.name), value)
+            # CopyFrom also marks an empty block present (e.g. an offline Dial's empty state).
+            getattr(into, fd.name).CopyFrom(value)
         else:
             setattr(into, fd.name, value)
 
@@ -539,7 +548,11 @@ class NotifierStream:
                 existing.task.cancel()
                 # Diffs are sparse: the pending one may carry fields this one doesn't, so
                 # combine them rather than drop it.
-                if existing.proto is not None and proto is not None:
+                if (
+                    existing.proto is not None
+                    and proto is not None
+                    and entity_type not in _WHOLE_OBJECT_KINDS
+                ):
                     merged = type(existing.proto)()
                     merged.CopyFrom(existing.proto)
                     _merge_diff(merged, proto)

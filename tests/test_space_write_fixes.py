@@ -231,3 +231,24 @@ async def test_invalidate_during_fetch_is_not_undone() -> None:
     await first
     await client.get_snapshot()
     assert len(fetches) == 2
+
+
+async def test_turning_on_a_room_in_another_home_uses_that_homes_presets() -> None:
+    other = _system(_space_proto())
+    other.spaces[0].header.system_id = "other-home"
+    client, (sent, _) = _client(_system(_space_proto(), with_active=False))
+    asked: list[str | None] = []
+    real_get = client.get_snapshot
+
+    async def get_snapshot(system_id: str | None = None) -> SystemSnapshot:
+        asked.append(system_id)
+        if system_id == "other-home":
+            return SystemSnapshot.from_proto(other)
+        return await real_get(system_id)
+
+    client.get_snapshot = get_snapshot  # type: ignore[method-assign]
+    room = Space.from_proto(other.spaces[0])
+    await client.set_space(room, mode=HVACMode.HEAT)
+    assert asked == ["other-home"]
+    assert sent[-1].controls.comfort_setting_id_string == "cs-active"
+    assert sent[-1].controls.temperature_setpoint_c == pytest.approx(18.3)
