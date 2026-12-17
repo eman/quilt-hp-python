@@ -94,6 +94,32 @@ def _unreachable(exc: BotoCoreError) -> QuiltConnectionError:
     return QuiltConnectionError(f"Could not reach the Quilt sign-in service: {exc}")
 
 
+# Cognito errors that say nothing about the credentials: the request may succeed if retried.
+_TRANSIENT_CODES = frozenset(
+    {
+        "TooManyRequestsException",
+        "ThrottlingException",
+        "LimitExceededException",
+        "InternalErrorException",
+        "ServiceUnavailable",
+        "RequestTimeout",
+        "RequestTimeoutException",
+    }
+)
+
+
+def _rejected(exc: ClientError, what: str) -> QuiltAuthError | QuiltConnectionError:
+    """Map a Cognito error: a rejection is QuiltAuthError, a busy or failing service is not."""
+    error = exc.response.get("Error", {})
+    code = error.get("Code", "")
+    status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
+    if code in _TRANSIENT_CODES or status == 429 or status >= 500:
+        return QuiltConnectionError(
+            f"The Quilt sign-in service is unavailable [{code}]: {error.get('Message', '')}"
+        )
+    return QuiltAuthError(f"{what} [{code}]: {error.get('Message', '')}")
+
+
 async def _do_otp_login(email: str, otp_callback: OtpCallback) -> CognitoAuthResult:
     """Full OTP flow. Returns Cognito AuthenticationResult dict."""
     loop = asyncio.get_running_loop()
@@ -112,8 +138,7 @@ async def _do_otp_login(email: str, otp_callback: OtpCallback) -> CognitoAuthRes
             ),
         )
     except ClientError as exc:
-        error = exc.response["Error"]
-        raise QuiltAuthError(f"Auth failed [{error['Code']}]: {error['Message']}") from exc
+        raise _rejected(exc, "Auth failed") from exc
     except BotoCoreError as exc:
         raise _unreachable(exc) from exc
 
@@ -141,10 +166,7 @@ async def _do_otp_login(email: str, otp_callback: OtpCallback) -> CognitoAuthRes
             ),
         )
     except ClientError as exc:
-        error = exc.response["Error"]
-        raise QuiltAuthError(
-            f"OTP challenge failed [{error['Code']}]: {error['Message']}"
-        ) from exc
+        raise _rejected(exc, "OTP challenge failed") from exc
     except BotoCoreError as exc:
         raise _unreachable(exc) from exc
 
@@ -173,10 +195,7 @@ async def _do_refresh(refresh_token: str) -> CognitoAuthResult:
             raise QuiltAuthError("Refresh response missing AuthenticationResult.")
         return cast("CognitoAuthResult", auth_result)
     except ClientError as exc:
-        error = exc.response["Error"]
-        raise QuiltAuthError(
-            f"Token refresh failed [{error['Code']}]: {error['Message']}"
-        ) from exc
+        raise _rejected(exc, "Token refresh failed") from exc
     except BotoCoreError as exc:
         raise _unreachable(exc) from exc
 
@@ -247,8 +266,8 @@ async def authenticate(
         try:
             result = await _do_refresh(cached.refresh_token)
         except QuiltConnectionError as exc:
-            # The refresh token wasn't rejected, the service couldn't be reached: report it,
-            # but don't ask for a new OTP (that would need the same service).
+            # The refresh token wasn't rejected, the service couldn't be reached or is busy:
+            # report it, but don't ask for a new OTP (that would need the same service).
             if refresh_hooks is not None:
                 await refresh_hooks.on_refresh_failure(context, exc)
             raise

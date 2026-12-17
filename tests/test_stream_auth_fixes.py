@@ -371,3 +371,67 @@ def test_offline_dial_stays_offline_when_debounced_with_a_stateless_diff() -> No
         assert dial.calibrated_ambient_c is None
         assert dial.state_updated_at is None
         assert dial.state_empty
+
+
+def test_every_dispatched_kind_can_be_coalesced() -> None:
+    """Each kind _dispatch_entity uses must find its model, or debouncing drops older updates."""
+    from quilt_hp.services.streaming import _APPLY_METHODS, _MODEL_BY_KIND
+
+    assert set(_APPLY_METHODS) <= set(_MODEL_BY_KIND)
+
+
+def test_debounced_qsm_keeps_the_older_updates_blocks() -> None:
+    from quilt_hp.models.qsm import QuiltSmartModule
+
+    wifi = hds.QuiltSmartModule()
+    wifi.header.object_id = "q1"
+    wifi.header.updated_ts.FromSeconds(100)
+    wifi.hosted_wifi_state.ssid = "home"
+    sensors = hds.QuiltSmartModule()
+    sensors.header.object_id = "q1"
+    sensors.header.updated_ts.FromSeconds(101)
+    sensors.state.als_illuminance_raw = 42
+    merged = _coalesce(
+        "qsm", QuiltSmartModule.from_proto(wifi), QuiltSmartModule.from_proto(sensors)
+    )
+    assert merged.hosted_wifi is not None
+    assert merged.hosted_wifi.ssid == "home"
+
+
+def _cognito_error(code: str, status: int) -> MagicMock:
+    from botocore.exceptions import ClientError
+
+    cognito = MagicMock()
+    cognito.initiate_auth.side_effect = ClientError(
+        {
+            "Error": {"Code": code, "Message": "nope"},
+            "ResponseMetadata": {"HTTPStatusCode": status},
+        },
+        "InitiateAuth",
+    )
+    return cognito
+
+
+@pytest.mark.parametrize(
+    ("code", "status"),
+    [("TooManyRequestsException", 400), ("InternalErrorException", 500), ("Other", 503)],
+)
+async def test_busy_cognito_is_a_connection_error_not_a_rejection(code: str, status: int) -> None:
+    """Throttling and server faults say nothing about the token: the stream should retry."""
+    otp = MagicMock(return_value="123456")
+    with (
+        patch.object(auth, "_make_cognito_client", lambda: _cognito_error(code, status)),
+        pytest.raises(QuiltConnectionError, match="unavailable"),
+    ):
+        await auth.authenticate("user@example.com", otp, _Store())
+    otp.assert_not_called()
+
+
+async def test_rejected_refresh_token_is_still_an_auth_error() -> None:
+    with (
+        patch.object(
+            auth, "_make_cognito_client", lambda: _cognito_error("NotAuthorizedException", 400)
+        ),
+        pytest.raises(QuiltAuthError, match="NotAuthorizedException"),
+    ):
+        await auth.authenticate("user@example.com", None, _Store())

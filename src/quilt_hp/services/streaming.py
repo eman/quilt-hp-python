@@ -100,6 +100,10 @@ _DIFF_MODELS: dict[str, tuple[str, Any]] = {
 }
 
 
+# Keyed like _dispatch_entity's kinds (the StreamEvent attribute names: "qsm", not the
+# "quilt_smart_module" of the wire).
+_MODEL_BY_KIND: dict[str, Any] = {attr: model for attr, model in _DIFF_MODELS.values()}
+
 # The snapshot method that merges an update of each kind (see _coalesce).
 _APPLY_METHODS = {
     "space": "apply_space",
@@ -125,7 +129,7 @@ def _coalesce(kind: str, older: Any, newer: Any) -> Any:
     each with its own date; a block is replaced only by a newer one; objects sent whole are
     replaced, unless the newer copy is older.
     """
-    model = _DIFF_MODELS[kind][1] if kind in _DIFF_MODELS else None
+    model = _MODEL_BY_KIND.get(kind)
     if model is None or not isinstance(older, model) or not isinstance(newer, model):
         return newer
     scratch = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())

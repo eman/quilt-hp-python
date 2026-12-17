@@ -60,7 +60,9 @@
   rejecting freshly refreshed tokens, reconnects back off instead of retrying thousands of times a
   second.
 - **A network fault during login or token refresh raises `QuiltConnectionError`**, not a raw
-  `botocore` exception, and calls `on_refresh_failure`. It no longer falls back to asking for an
+  `botocore` exception, and calls `on_refresh_failure`. So does Cognito throttling or failing
+  (`TooManyRequestsException`, `InternalErrorException`, HTTP 429/5xx), which the stream now
+  retries instead of stopping as if the credentials were rejected. It no longer falls back to asking for an
   OTP code, since the refresh token is still valid.
 - **`home="Home"` picks the home named "Home"**, not the first one whose name contains it, such as
   "Beach Home".

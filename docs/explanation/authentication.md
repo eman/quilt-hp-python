@@ -98,7 +98,7 @@ When `REFRESH_TOKEN_AUTH` succeeds, Cognito normally returns a new `IdToken` but
 
 Without a `token_store`, `QuiltClient` keeps the tokens in a `MemoryTokenStore`, so the session can still be refreshed until the process exits.
 
-If Cognito can't be reached (no network, DNS failure, timeout), the library raises `QuiltConnectionError`, not `QuiltAuthError`: the refresh token is still valid, so it does not fall back to asking for a new OTP code. `on_refresh_failure` hooks are still called. The implication is that a `RefreshToken` has a long but finite validity period (typically weeks to months). When the refresh token eventually expires, the user must complete the OTP flow again.
+If Cognito can't be reached (no network, DNS failure, timeout), or is throttling or failing (`TooManyRequestsException`, `InternalErrorException`, HTTP 429 or 5xx), the library raises `QuiltConnectionError`, not `QuiltAuthError`: the refresh token is still valid, so it does not fall back to asking for a new OTP code. `on_refresh_failure` hooks are still called. The implication is that a `RefreshToken` has a long but finite validity period (typically weeks to months). When the refresh token eventually expires, the user must complete the OTP flow again.
 
 ---
 
