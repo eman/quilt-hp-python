@@ -205,6 +205,19 @@ def test_conditions_active_and_states() -> None:
     assert states["mode_conflict"] is ConditionState.INACTIVE
 
 
+def test_normal_operation_is_not_a_fault() -> None:
+    running = _conditions(**dict.fromkeys(IndoorUnitConditions.NORMAL_OPERATION, True))
+    assert set(running.active) == IndoorUnitConditions.NORMAL_OPERATION
+    assert running.faults == []
+    everything = _conditions(**dict.fromkeys(IndoorUnitConditions.FIELD_NAMES, True))
+    assert everything.faults == [
+        "mode_conflict",
+        "abnormal_outdoor_air_temperature",
+        "modbus_communication_error",
+        "outdoor_unit_communication_error",
+    ]
+
+
 def test_conditions_healthy() -> None:
     conds = _conditions()
     assert conds.any_active is False
@@ -232,7 +245,8 @@ def test_idu_diagnostics_from_populated_unit() -> None:
     assert diag.name == "IDU One"
     assert diag.space_name == "Living Room"
     assert diag.online is True
-    assert diag.active_faults == ["oil_return"]
+    assert diag.active_faults == []  # part of running normally
+    assert diag.conditions["oil_return"] is ConditionState.ACTIVE
     assert diag.coil_temperature_c == 24.0
     assert diag.gas_pipe_temperature_c == 16.0
     assert diag.hvac_power_w == 2.26
@@ -288,13 +302,13 @@ def test_system_diagnostics_no_faults() -> None:
 
 def test_snapshot_diagnostics_resolves_space_name() -> None:
     snap = _snapshot(
-        idus=[_make_idu(conditions=_conditions(defrost_cycle=True))],
+        idus=[_make_idu(conditions=_conditions(mode_conflict=True))],
         odus=[_make_odu()],
     )
     diag = snap.diagnostics()
     assert len(diag.indoor_units) == 1
     assert diag.indoor_units[0].space_name == "Living Room"
-    assert diag.active_faults == [("idu-1", "defrost_cycle")]
+    assert diag.active_faults == [("idu-1", "mode_conflict")]
     assert diag.outdoor_units[0].outdoor_unit_id == "odu-1"
 
 
@@ -329,7 +343,7 @@ class _FakeDiagClient:
     async def get_snapshot(self) -> SystemSnapshot:
         return _snapshot(
             idus=[
-                _make_idu("a", conditions=_conditions()),
+                _make_idu("a", conditions=_conditions(defrost_cycle=True)),
                 _make_idu("b", conditions=_conditions(outdoor_unit_communication_error=True)),
             ],
             odus=[_make_odu()],
@@ -348,6 +362,7 @@ def test_cli_diagnostics_summary_and_faults_only_and_json() -> None:
     assert summary.exit_code == 0
     assert "1 active fault(s)" in summary.stdout
     assert "outdoor_unit_communication_error" in summary.stdout
+    assert "also active: defrost_cycle" in summary.stdout
     assert "cloud-withheld" in summary.stdout
 
     assert faults_only.exit_code == 0

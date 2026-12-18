@@ -95,6 +95,17 @@ class SettingsStore:
         self.save(settings)
         return settings
 
+    def remember_account(self, email: str, home: str | None) -> Settings:
+        """Save the account and home that just worked, for later runs to use.
+
+        ``home`` replaces the saved one even when None: a home belongs to its account.
+        """
+        settings = self.load()
+        if (settings.email, settings.home) != (email, home):
+            settings.email, settings.home = email, home
+            self.save(settings)
+        return settings
+
     def _from_legacy(self, payload: dict[str, object]) -> Settings:
         return self._coerce(payload)
 

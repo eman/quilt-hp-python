@@ -363,7 +363,7 @@ Updates a space's HVAC mode and/or temperature setpoints.
 
 **Returns:** Updated `Space` from the server response.
 
-**Raises:** `QuiltError` if the space is not found or the RPC fails.
+**Raises:** `QuiltError` if the space is not found or the RPC fails. `ValueError` if a setpoint is outside 8–40 °C or given for `DRY`, which has none.
 
 ---
 
@@ -809,7 +809,9 @@ async def apply_light(self, *, on=None, brightness_percent=None, color=None, ani
 
 One call changes any mix of rooms (`Space` objects or IDs), indoor units, or the whole house,
 through the same action API the Quilt app uses (`HomeActionService/SubmitAction`). Each also
-takes `system_id`.
+takes `system_id`. A `Space` or `IndoorUnit` object is sent to its own home; IDs are looked for in
+`system_id` or the client's default home. Targets in more than one home raise `ValueError`, as does
+a temperature outside 8–40 °C.
 
 ```python
 from quilt_hp.models import ClimateMode, FanAngle, LightPreset, RgbwColor

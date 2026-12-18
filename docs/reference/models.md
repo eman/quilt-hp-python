@@ -961,7 +961,7 @@ class IndoorUnitDiagnostics:
     space_name: str
     online: bool
     hvac_state: HVACState
-    active_faults: list[str]  # condition names currently ACTIVE
+    active_faults: list[str]  # ACTIVE conditions that are faults
     conditions: dict[str, ConditionState]  # every condition → state (empty if none reported)
     coil_temperature_c: float | None
     gas_pipe_temperature_c: float | None
@@ -983,8 +983,13 @@ refrigerant conditions surfaced through the IDU (`outdoor_unit_communication_err
 and power come from `IndoorUnit.performance_data` / `performance_metrics` and are
 `None` when the unit reported none.
 
-The underlying `IndoorUnitConditions` model exposes `active` (list of ACTIVE
-condition names) and `states()` (dict of every condition → `ConditionState`).
+`active_faults` holds only conditions that are problems: `mode_conflict`,
+`abnormal_outdoor_air_temperature`, `modbus_communication_error` and
+`outdoor_unit_communication_error`. The others, such as `defrost_cycle` and `oil_return`, are
+part of running normally; find them in `conditions`.
+
+The underlying `IndoorUnitConditions` model exposes `active` (list of every ACTIVE
+condition name), `faults` (those that are problems) and `states()` (dict of every condition → `ConditionState`).
 
 #### OutdoorUnitDiagnostics
 

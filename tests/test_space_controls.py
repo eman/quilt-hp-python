@@ -11,6 +11,8 @@ from quilt_hp.cli.tui.controls import current_setpoint
 from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.enums import HVACMode
 from quilt_hp.models.space import Space, SpaceControls
+from quilt_hp.services.actions import build_temperatures
+from quilt_hp.services.hds import HomeDatastoreService
 from quilt_hp.services.space_controls import needs_presets, plan_space_controls
 
 MODES = [m for m in HVACMode if m is not HVACMode.UNSPECIFIED]
@@ -127,3 +129,17 @@ def test_tui_changes_an_off_rooms_setpoints_from_the_defaults() -> None:
     assert (current_setpoint(off, "heat"), current_setpoint(off, "cool")) == (20.0, 26.0)
     on = _controls(HVACMode.AUTO, 19.0, 25.0)
     assert (current_setpoint(on, "heat"), current_setpoint(on, "cool")) == (19.0, 25.0)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), 0.0, -50.0, 70.0])
+@pytest.mark.parametrize("which", ["heat_setpoint_c", "cool_setpoint_c"])
+async def test_impossible_setpoints_are_refused(which: str, bad: float) -> None:
+    controls = _controls(HVACMode.AUTO, 20.0, 24.0)
+    with pytest.raises(ValueError, match=f"{which} must be between 8 and 40"):
+        plan_space_controls(controls, **{which: bad})  # type: ignore[arg-type]
+    service = HomeDatastoreService.__new__(HomeDatastoreService)  # no stub: nothing is sent
+    with pytest.raises(ValueError, match=which):
+        await service.update_comfort_setting(_active(), **{which: bad})  # type: ignore[arg-type]
+    heat, cool = (bad, None) if which == "heat_setpoint_c" else (None, bad)
+    with pytest.raises(ValueError, match="must be between 8 and 40"):
+        build_temperatures([], heat, cool)

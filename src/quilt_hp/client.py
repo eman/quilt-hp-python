@@ -505,7 +505,8 @@ class QuiltClient:
         app does, writing it into the preset, use ``apply_mode``.
 
         Raises:
-            ValueError: if a setpoint is given for DRY mode, which has none.
+            ValueError: if a setpoint is given for DRY mode, which has none, or is not
+                between 8 and 40 °C.
         """
         hds = self._require_hds()
         snapshot: SystemSnapshot | None = None
@@ -975,7 +976,8 @@ class QuiltClient:
     # and light address indoor units (a room expands to its units; the server rejects a room
     # target for fan speed with INVALID_ARGUMENT, verified live 2026-10-06). "Whole house"
     # expands to every room or every indoor unit: the wire's system-wide target is not used,
-    # because the app never sends it.
+    # because the app never sends it. Objects carry their home, so they reach it even when it
+    # isn't the client's default one; IDs are taken to be in ``system_id`` or the default home.
 
     def _require_actions(self) -> ActionService:
         if self._actions is None:
@@ -992,11 +994,21 @@ class QuiltClient:
         *,
         per_unit: bool = False,
     ) -> ActionOutcome:
-        sid = await self._resolve_system_id(system_id)
+        rooms, indoor_units = list(rooms), list(indoor_units)
+        # An action goes to one home: the one given, else the one its objects belong to.
+        homes = {x.system_id for x in (*rooms, *indoor_units) if not isinstance(x, str)} - {""}
+        if system_id is not None:
+            homes.add(system_id)
+        if len(homes) > 1:
+            raise ValueError("An action applies to one home; these targets are in several.")
+        home = next(iter(homes), None)
+        sid = await self._resolve_system_id(home)
         room_ids = [r if isinstance(r, str) else r.id for r in rooms]
         unit_ids = [u if isinstance(u, str) else u.id for u in indoor_units]
         if whole_house or (per_unit and room_ids):
-            snap = await self.get_snapshot(system_id)
+            # None for the client's own home, so its cached snapshot is used.
+            is_default = home is None or home == await self._resolve_system_id()
+            snap = await self.get_snapshot(None if is_default else home)
             if per_unit:
                 wanted = set(room_ids)
                 unit_ids += [

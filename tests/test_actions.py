@@ -192,3 +192,41 @@ async def test_client_targets_follow_the_app_and_refresh_the_cache() -> None:
 
     with pytest.raises(ValueError, match="at least one"):
         await client.apply_mode(ClimateMode.OFF)
+
+
+async def test_actions_go_to_the_home_their_targets_belong_to() -> None:
+    from dataclasses import replace
+
+    from tests.tui_harness import load_snapshot
+
+    snap = load_snapshot()
+    family = next(r for r in snap.rooms if r.name == "Family Room")
+    unit = snap.indoor_units_for_space(family)[0]
+    away, away_unit = replace(family, system_id="other"), replace(unit, system_id="other")
+    client = QuiltClient("user@example.com")
+    client._system_id = family.system_id
+    client.get_snapshot = AsyncMock(return_value=snap)  # type: ignore[method-assign]
+    submit = AsyncMock()
+    client._actions = MagicMock(submit=submit)
+
+    await client.apply_mode(ClimateMode.OFF, rooms=(r for r in [away]))
+    assert submit.await_args.args[0] == "other"
+    await client.apply_light(on=False, indoor_units=[away_unit])
+    assert submit.await_args.args[0] == "other"
+    await client.apply_mode(ClimateMode.OFF, rooms=["room-id"], system_id="third")
+    assert submit.await_args.args[0] == "third"
+
+    # A room's units are looked up in its own home; None is the default home's cached snapshot.
+    await client.apply_fan_speed(FanSpeed.LOW, rooms=[away])
+    assert submit.await_args.args[0] == "other"
+    client.get_snapshot.assert_awaited_with("other")
+    await client.apply_fan_speed(FanSpeed.LOW, rooms=[family])
+    assert submit.await_args.args[0] == family.system_id
+    client.get_snapshot.assert_awaited_with(None)
+
+    sent = submit.await_count
+    with pytest.raises(ValueError, match="one home"):
+        await client.apply_mode(ClimateMode.OFF, rooms=[family, away])
+    with pytest.raises(ValueError, match="one home"):
+        await client.apply_mode(ClimateMode.OFF, rooms=[away], system_id=family.system_id)
+    assert submit.await_count == sent

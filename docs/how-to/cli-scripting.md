@@ -19,6 +19,9 @@ user config directory (`~/.config/quilt-hp/` on Linux, `~/Library/Application Su
 on macOS) with permissions `0o600`. Later commands reuse the cache without prompting. To log out,
 delete that file.
 
+`--email` and `--home` are remembered once a command using them has worked, so later commands can
+leave them out.
+
 To avoid passing `--email` on every command, set the environment variable:
 
 ```bash

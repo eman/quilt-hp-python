@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -16,6 +17,13 @@ from quilt_hp.models.enums import (
 )
 from quilt_hp.models.space import Space, SpaceControls, SpaceSettings, SpaceState
 from quilt_hp.models.system import Location, SystemSnapshot
+
+
+@pytest.fixture(autouse=True)
+def _own_config_dir(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
+    """Keep tests away from the developer's real settings and tokens."""
+    config: Path = tmp_path_factory.mktemp("config")
+    monkeypatch.setattr("quilt_hp._paths.user_config_dir", lambda _app: str(config))
 
 
 def _ns(**kwargs: object) -> SimpleNamespace:
