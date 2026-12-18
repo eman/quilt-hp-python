@@ -20,6 +20,7 @@ from quilt_hp.models import (
     RgbwColor,
 )
 from quilt_hp.services import actions
+from tests.client_harness import connect
 
 
 def _targets() -> list[act.ActionTarget]:
@@ -155,7 +156,7 @@ async def test_client_targets_follow_the_app_and_refresh_the_cache() -> None:
             )
         )
     )
-    client._actions = service
+    connect(client, actions=service)
     client._snapshot_cache = object()  # type: ignore[assignment]
 
     def sent() -> list[tuple[str, str]]:
@@ -208,7 +209,7 @@ async def test_actions_go_to_the_home_their_targets_belong_to() -> None:
     client._system_id = family.system_id
     client.get_snapshot = AsyncMock(return_value=snap)  # type: ignore[method-assign]
     submit = AsyncMock()
-    client._actions = MagicMock(submit=submit)
+    connect(client, actions=MagicMock(submit=submit))
 
     await client.apply_mode(ClimateMode.OFF, rooms=(r for r in [away]))
     assert submit.await_args.args[0] == "other"

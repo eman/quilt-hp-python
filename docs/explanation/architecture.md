@@ -53,7 +53,7 @@ The commands share `cli/session.py` (account, client and error handling), `cli/o
 
 ### QuiltClient
 
-`QuiltClient` is the façade. It holds the gRPC channel (created lazily at the first `login()` call), stores the current JWT as `self._token`, and implements `get_current_token()`. The transport interceptor uses that callable for metadata injection on every outbound call. It instantiates the three service classes against the channel and owns the snapshot TTL cache.
+`QuiltClient` is the façade. It holds the gRPC channel and the service classes that use it (created together at the first `login()` call, dropped by `close()`), stores the current JWT as `self._token`, and implements `get_current_token()`. The transport interceptor uses that callable for metadata injection on every outbound call. It also owns the snapshot TTL cache.
 
 ### Service layer
 

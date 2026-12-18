@@ -31,6 +31,7 @@ from quilt_hp.models.space import (
     SpaceState,
 )
 from quilt_hp.models.system import Location, SystemSnapshot
+from tests.client_harness import connect
 
 # ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -144,9 +145,7 @@ def _make_client(ttl: float = 0) -> tuple[QuiltClient, AsyncMock]:
     client._token = "test-token"
     client._system_id = "sys-1"
     mock_hds = MagicMock()
-    client._hds = mock_hds
-    client._sysinfo = MagicMock()
-    client._channel = MagicMock()
+    connect(client, hds=mock_hds)
     return client, mock_hds
 
 
@@ -407,7 +406,7 @@ async def test_get_system_id_caches() -> None:
     mock_sysinfo.list_systems = AsyncMock(
         return_value=[SystemInfo(id="sys-1", name="Home", timezone="UTC")]
     )
-    client._sysinfo = mock_sysinfo
+    connect(client, sysinfo=mock_sysinfo)
 
     sid1 = await client.get_system_id()
     sid2 = await client.get_system_id()
@@ -432,7 +431,7 @@ async def test_get_system_id_home_filter() -> None:
             SystemInfo(id="sys-2", name="Vacation Cabin", timezone="UTC"),
         ]
     )
-    client._sysinfo = mock_sysinfo
+    connect(client, sysinfo=mock_sysinfo)
 
     sid = await client.get_system_id()
     assert sid == "sys-2"
@@ -453,7 +452,7 @@ async def test_get_system_id_explicit_home_does_not_poison_default_cache() -> No
             SystemInfo(id="sys-lake", name="Lake House", timezone="UTC"),
         ]
     )
-    client._sysinfo = mock_sysinfo
+    connect(client, sysinfo=mock_sysinfo)
 
     assert await client.get_system_id() == "sys-beach"
     # Explicit different home resolves without overwriting the default…
@@ -516,8 +515,7 @@ async def test_close_stops_tracked_streams() -> None:
     fake_stream.stream_state = "connected"
     client._streams.append(fake_stream)
 
-    channel = client._channel
-    channel.close = AsyncMock()
+    channel = client._connected().channel
 
     await client.close()
 

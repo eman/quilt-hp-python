@@ -13,6 +13,7 @@ from quilt_hp.cli import output, session
 from quilt_hp.cli.settings import Settings, SettingsStore
 from quilt_hp.client import QuiltClient
 from quilt_hp.models.system import SystemInfo
+from tests.client_harness import connect
 
 
 @pytest.mark.parametrize(
@@ -21,8 +22,8 @@ from quilt_hp.models.system import SystemInfo
 )
 async def test_exact_home_name_wins_over_substring(wanted: str, chosen: str) -> None:
     client = QuiltClient("user@example.com", home=wanted)
-    client._sysinfo = MagicMock()
-    client._sysinfo.list_systems = AsyncMock(
+    connect(client)
+    client._connected().sysinfo.list_systems = AsyncMock(
         return_value=[SystemInfo("1", "Beach Home", ""), SystemInfo("2", "Home", "")]
     )
     await client.get_system_id()
@@ -74,8 +75,8 @@ async def test_tui_refresh_fetches_fresh_snapshot() -> None:
 
     client = QuiltClient("user@example.com", snapshot_ttl_s=30)
     client._system_id = "sys"
-    client._hds = MagicMock()
-    client._hds.get_system = AsyncMock(
+    connect(client)
+    client._connected().hds.get_system = AsyncMock(
         side_effect=lambda _sid: SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
     )
     await client.get_snapshot()
@@ -85,4 +86,4 @@ async def test_tui_refresh_fetches_fresh_snapshot() -> None:
     screen._fetch_energy = MagicMock()  # type: ignore[method-assign]
     screen.notify = MagicMock()  # type: ignore[method-assign]
     await HomeScreen.action_refresh.__wrapped__(screen)  # type: ignore[attr-defined]
-    assert client._hds.get_system.await_count == 2
+    assert client._connected().hds.get_system.await_count == 2

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 
 from quilt_hp.client import QuiltClient
 from quilt_hp.services import self_test
+from tests.client_harness import connect
 from tests.tui_harness import load_snapshot
 
 
@@ -37,7 +38,7 @@ async def test_client_resolves_the_unit_and_refreshes_the_cache() -> None:
     client = QuiltClient("user@example.com")
     client.get_snapshot = AsyncMock(return_value=snap)  # type: ignore[method-assign]
     service = AsyncMock()
-    client._self_test = service
+    connect(client, self_test=service)
 
     client._snapshot_cache = object()  # type: ignore[assignment]
     await client.start_self_test(idu.id)

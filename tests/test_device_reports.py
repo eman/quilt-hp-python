@@ -13,6 +13,7 @@ from quilt_hp.client import QuiltClient
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.system import SystemSnapshot
+from tests.client_harness import connect
 
 T0 = datetime(2026, 12, 16, 12, 0, tzinfo=UTC)
 
@@ -163,7 +164,8 @@ async def test_client_refetch_keeps_updates_merged_during_the_fetch(ttl_s: float
     newer = T0 + timedelta(seconds=300)
     client = QuiltClient("user@example.com", snapshot_ttl_s=ttl_s)
     client._system_id = "sys-1"
-    client._hds = service = AsyncMock()
+    service = AsyncMock()
+    connect(client, hds=service)
     service.get_system.return_value = _snapshot([_idu(T0)], [_dial(T0)])
     current = await client.get_snapshot()
 
@@ -189,7 +191,8 @@ async def test_client_refetch_keeps_updates_merged_during_the_fetch(ttl_s: float
 
 async def test_client_does_not_mix_reports_between_systems() -> None:
     client = QuiltClient("user@example.com")
-    client._hds = service = AsyncMock()
+    service = AsyncMock()
+    connect(client, hds=service)
     service.get_system.return_value = _snapshot([_idu(T0 + timedelta(seconds=300), 23.0)], [])
     first = await client.get_snapshot("sys-1")  # held: the client keeps only weak references
     service.get_system.return_value = _snapshot([_idu(T0, 20.0)], [])

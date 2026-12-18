@@ -13,6 +13,7 @@ from quilt_hp.models.enums import ComfortSettingType, WifiConnectionState
 from quilt_hp.models.qsm import QuiltSmartModule
 from quilt_hp.models.space import Space
 from quilt_hp.models.system import SystemSnapshot
+from tests.client_harness import connect
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -156,7 +157,8 @@ def _apply_all(target: SystemSnapshot, source: SystemSnapshot) -> None:
 async def _refetch(current: SystemSnapshot, reply: SystemSnapshot) -> SystemSnapshot:
     client = QuiltClient("user@example.com")
     client._system_id = "sys-1"
-    client._hds = service = AsyncMock()
+    service = AsyncMock()
+    connect(client, hds=service)
     service.get_system.return_value = current
     live = await client.get_snapshot()
     service.get_system.return_value = reply

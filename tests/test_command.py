@@ -12,6 +12,7 @@ from quilt_hp.client import QuiltClient
 from quilt_hp.exceptions import QuiltError
 from quilt_hp.models.enums import FastUpdateReason
 from quilt_hp.services import command as command_service
+from tests.client_harness import connect
 
 
 class _FakeRpcError(grpc.aio.AioRpcError):
@@ -71,7 +72,7 @@ async def test_client_request_fast_updates_resolves_system(
 ) -> None:
     client = QuiltClient("user@example.com")
     command = MagicMock(request_fast_updates=AsyncMock(return_value=None))
-    client._command = command
+    connect(client, command=command)
     monkeypatch.setattr(client, "_resolve_system_id", AsyncMock(return_value="sys-42"))
 
     await client.request_fast_updates(reason=FastUpdateReason.USER_ACTIVITY)

@@ -13,6 +13,7 @@ from quilt_hp.client import QuiltClient
 from quilt_hp.exceptions import QuiltError, QuiltNotFoundError
 from quilt_hp.models import SystemSnapshot
 from quilt_hp.services import hds as hds_service
+from tests.client_harness import connect
 
 
 class _FakeRpcError(grpc.aio.AioRpcError):
@@ -139,7 +140,7 @@ async def test_client_wrappers_delegate() -> None:
         get_schedule_week=AsyncMock(return_value="week"),
         get_software_update_info=AsyncMock(return_value="sui"),
     )
-    client._hds = hds_mock
+    connect(client, hds=hds_mock)
 
     assert await client.get_system_version() == 7
     hds_mock.get_system_version.assert_awaited_once_with("sys-1")

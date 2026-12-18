@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -12,6 +13,7 @@ from quilt_hp.exceptions import QuiltAuthError, QuiltError
 from quilt_hp.services import system as system_service
 from quilt_hp.services import user as user_service
 from quilt_hp.services.user import DeclaredUserType
+from tests.client_harness import connect
 
 
 class _FakeRpcError(grpc.aio.AioRpcError):
@@ -46,7 +48,7 @@ async def test_client_error_and_service_wrapper_paths(monkeypatch: pytest.Monkey
     client = QuiltClient("user@example.com")
     fake_channel = MagicMock()
     fake_channel.close = AsyncMock()
-    client._channel = fake_channel
+    connect(client, channel=fake_channel)
 
     with pytest.raises(QuiltAuthError):
         client.get_current_token()
@@ -54,46 +56,49 @@ async def test_client_error_and_service_wrapper_paths(monkeypatch: pytest.Monkey
     client._token = "jwt"
     assert client.get_current_token() == "jwt"
 
-    client._sysinfo = MagicMock(list_systems=AsyncMock(return_value=[]))
+    connect(client, sysinfo=MagicMock(list_systems=AsyncMock(return_value=[])))
     with pytest.raises(QuiltError, match="No systems"):
         await client.get_system_id()
 
-    client._sysinfo = MagicMock(
-        list_systems=AsyncMock(return_value=[SimpleNamespace(id="sys-1", name="Home")])
+    connect(
+        client,
+        sysinfo=MagicMock(
+            list_systems=AsyncMock(return_value=[SimpleNamespace(id="sys-1", name="Home")])
+        ),
     )
     with pytest.raises(QuiltError, match="No home matching"):
         await client.get_system_id(home="Cabin")
 
-    client._hds = MagicMock(get_system=AsyncMock(return_value=_FakeSnapshot(rooms=[])))
+    connect(client, hds=MagicMock(get_system=AsyncMock(return_value=_FakeSnapshot(rooms=[]))))
     client._snapshot_ttl_s = 1
     await client.get_snapshot()
     client.invalidate_snapshot()
 
-    client._hds.create_schedule_week = AsyncMock(return_value="week")
+    client._connected().hds.create_schedule_week = AsyncMock(return_value="week")
     assert await client.create_schedule_week("space-1") == "week"
 
-    client._hds.delete_schedule_day = AsyncMock()
+    client._connected().hds.delete_schedule_day = AsyncMock()
     await client.delete_schedule_day("day-1")
-    client._hds.delete_schedule_day.assert_called_once_with("day-1")
+    client._connected().hds.delete_schedule_day.assert_called_once_with("day-1")
 
-    client._hds.delete_schedule_week = AsyncMock()
+    client._connected().hds.delete_schedule_week = AsyncMock()
     await client.delete_schedule_week("week-1")
-    client._hds.delete_schedule_week.assert_called_once_with("week-1")
+    client._connected().hds.delete_schedule_week.assert_called_once_with("week-1")
 
-    client._sysinfo = MagicMock(get_energy_metrics=AsyncMock(return_value=["energy"]))
+    connect(client, sysinfo=MagicMock(get_energy_metrics=AsyncMock(return_value=["energy"])))
     got = await client.get_energy(datetime.now(tz=UTC), datetime.now(tz=UTC), system_id="sys-1")
     assert got == ["energy"]
 
-    client._user_svc = MagicMock(get_current_user=AsyncMock(return_value="me"))
+    connect(client, user=MagicMock(get_current_user=AsyncMock(return_value="me")))
     assert await client.get_current_user() == "me"
-    client._user_svc.update_current_user = AsyncMock(return_value="updated")
+    client._connected().user.update_current_user = AsyncMock(return_value="updated")
     assert (
         await client.update_current_user(first_name="A", last_name="B", phone_number="123")
         == "updated"
     )
-    client._user_svc.get_user_attributes = AsyncMock(return_value="attrs")
+    client._connected().user.get_user_attributes = AsyncMock(return_value="attrs")
     assert await client.get_user_attributes() == "attrs"
-    client._user_svc.patch_user_attributes = AsyncMock(return_value="patched")
+    client._connected().user.patch_user_attributes = AsyncMock(return_value="patched")
     assert (
         await client.patch_user_attributes(declared_user_type=DeclaredUserType.HOMEOWNER)
         == "patched"
@@ -120,6 +125,7 @@ async def test_client_error_and_service_wrapper_paths(monkeypatch: pytest.Monkey
 @pytest.mark.asyncio
 async def test_client_requires_login_and_close_clears_services() -> None:
     client = QuiltClient("user@example.com")
+    inspect.getmembers(client)  # looking at a disconnected client raises nothing
 
     with pytest.raises(QuiltError, match=r"Client not connected\. Call login\(\) first\."):
         await client.list_systems()
@@ -132,18 +138,12 @@ async def test_client_requires_login_and_close_clears_services() -> None:
 
     fake_channel = MagicMock()
     fake_channel.close = AsyncMock()
-    client._channel = fake_channel
-    client._hds = MagicMock()
-    client._sysinfo = MagicMock()
-    client._user_svc = MagicMock()
+    connect(client, channel=fake_channel)
 
     await client.close()
 
     fake_channel.close.assert_awaited_once()
-    assert client._channel is None
-    assert client._hds is None
-    assert client._sysinfo is None
-    assert client._user_svc is None
+    assert client._connection is None
 
 
 @pytest.mark.asyncio
@@ -172,20 +172,26 @@ async def test_client_wrapper_methods_and_context_manager(monkeypatch: pytest.Mo
         indoor_units=[_item("idu-1"), _item("idu-2")],
         comfort_settings=[SimpleNamespace(id="comfort-1"), SimpleNamespace(id="comfort-2")],
     )
-    client._hds = MagicMock(
-        update_space_settings=AsyncMock(return_value="space-settings"),
-        update_indoor_unit_settings=AsyncMock(return_value="idu-settings"),
-        update_comfort_setting=AsyncMock(return_value="comfort"),
-        create_schedule_day=AsyncMock(return_value="day"),
-        update_schedule_day=AsyncMock(return_value="day-updated"),
-        update_schedule_week=AsyncMock(return_value="week-updated"),
-        create_schedule_week=AsyncMock(return_value="week-created"),
-        get_system=AsyncMock(return_value=snap),
+    connect(
+        client,
+        hds=MagicMock(
+            update_space_settings=AsyncMock(return_value="space-settings"),
+            update_indoor_unit_settings=AsyncMock(return_value="idu-settings"),
+            update_comfort_setting=AsyncMock(return_value="comfort"),
+            create_schedule_day=AsyncMock(return_value="day"),
+            update_schedule_day=AsyncMock(return_value="day-updated"),
+            update_schedule_week=AsyncMock(return_value="week-updated"),
+            create_schedule_week=AsyncMock(return_value="week-created"),
+            get_system=AsyncMock(return_value=snap),
+        ),
     )
-    client._user_svc = MagicMock(
-        update_current_user=AsyncMock(return_value="user-updated"),
-        get_user_attributes=AsyncMock(return_value="attrs"),
-        patch_user_attributes=AsyncMock(return_value="patched"),
+    connect(
+        client,
+        user=MagicMock(
+            update_current_user=AsyncMock(return_value="user-updated"),
+            get_user_attributes=AsyncMock(return_value="attrs"),
+            patch_user_attributes=AsyncMock(return_value="patched"),
+        ),
     )
     client._system_id = "sys-1"
 
@@ -209,10 +215,7 @@ async def test_client_wrapper_methods_and_context_manager(monkeypatch: pytest.Mo
     async with client:
         assert client.get_current_token() == "jwt-token"
 
-    assert client._channel is None
-    assert client._hds is None
-    assert client._sysinfo is None
-    assert client._user_svc is None
+    assert client._connection is None
 
 
 @pytest.mark.asyncio

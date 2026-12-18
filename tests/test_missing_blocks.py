@@ -24,6 +24,7 @@ from quilt_hp.models.system import (
     SystemSnapshot,
 )
 from quilt_hp.services.hds import HomeDatastoreService
+from tests.client_harness import connect
 
 MODELS = {
     "space": (Space, hds.Space),
@@ -130,7 +131,7 @@ def _client(**fetched: Any) -> tuple[QuiltClient, Any, Any]:
         setattr(service, name, AsyncMock(return_value=value))
     client = QuiltClient("user@example.com")
     client._system_id = "sys"
-    client._hds = service
+    connect(client, hds=service)
     client.get_snapshot = AsyncMock(return_value=_snapshot())  # type: ignore[method-assign]
     return client, service, stub
 

@@ -19,7 +19,7 @@ import logging
 import time
 import weakref
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol, Self, TypeVar, cast
 
 from quilt_hp.auth import OtpCallback, authenticate
@@ -98,6 +98,33 @@ TResolved = TypeVar("TResolved", bound=_HasId)
 TPartial = TypeVar("TPartial", bound=_Partial)
 
 
+@dataclass(slots=True)
+class _Connection:
+    """An open channel and the services that use it."""
+
+    channel: grpc.aio.Channel
+    hds: HomeDatastoreService
+    sysinfo: SystemInformationService
+    user: UserService
+    command: CommandService
+    account: AccountService
+    actions: ActionService
+    self_test: SelfTestService
+
+    @classmethod
+    def open(cls, channel: grpc.aio.Channel) -> Self:
+        return cls(
+            channel=channel,
+            hds=HomeDatastoreService(channel),
+            sysinfo=SystemInformationService(channel),
+            user=UserService(channel),
+            command=CommandService(channel),
+            account=AccountService(channel),
+            actions=ActionService(channel),
+            self_test=SelfTestService(channel),
+        )
+
+
 class QuiltClient:
     """Async client for the Quilt HVAC cloud API.
 
@@ -135,18 +162,9 @@ class QuiltClient:
         self._token_refresh_hooks = token_refresh_hooks
         self._token_refresh_policy = token_refresh_policy
         self._token: str | None = None
-        self._channel: grpc.aio.Channel | None = None
+        self._connection: _Connection | None = None  # from login() to close()
         self._system_id: str | None = None
         self._system_name: str | None = None  # name of the resolved system
-
-        # Service instances (lazily created after login)
-        self._hds: HomeDatastoreService | None = None
-        self._sysinfo: SystemInformationService | None = None
-        self._user_svc: UserService | None = None
-        self._command: CommandService | None = None
-        self._account: AccountService | None = None
-        self._actions: ActionService | None = None
-        self._self_test: SelfTestService | None = None
 
         # Snapshot cache
         self._snapshot_cache: SystemSnapshot | None = None
@@ -175,52 +193,18 @@ class QuiltClient:
             raise QuiltAuthError("Not authenticated. Call login() first.")
         return self._token
 
-    def _ensure_channel(self) -> grpc.aio.Channel:
-        if self._channel is None:
+    def _ensure_connection(self) -> None:
+        if self._connection is None:
             logger.debug("Creating client channel for %s", self._environment.value)
-            self._channel = create_channel(
-                self,
-                self._environment,
-                refresh_callback=self.refresh_token,
+            self._connection = _Connection.open(
+                create_channel(self, self._environment, refresh_callback=self.refresh_token)
             )
-            self._hds = HomeDatastoreService(self._channel)
-            self._sysinfo = SystemInformationService(self._channel)
-            self._user_svc = UserService(self._channel)
-            self._command = CommandService(self._channel)
-            self._account = AccountService(self._channel)
-            self._actions = ActionService(self._channel)
-            self._self_test = SelfTestService(self._channel)
-        return self._channel
 
-    def _require_channel(self) -> grpc.aio.Channel:
-        if self._channel is None:
+    def _connected(self) -> _Connection:
+        """The channel and its services; raises unless the client is connected."""
+        if self._connection is None:
             raise QuiltError("Client not connected. Call login() first.")
-        return self._channel
-
-    def _require_hds(self) -> HomeDatastoreService:
-        if self._hds is None:
-            raise QuiltError("Client not connected. Call login() first.")
-        return self._hds
-
-    def _require_sysinfo(self) -> SystemInformationService:
-        if self._sysinfo is None:
-            raise QuiltError("Client not connected. Call login() first.")
-        return self._sysinfo
-
-    def _require_user_service(self) -> UserService:
-        if self._user_svc is None:
-            raise QuiltError("Client not connected. Call login() first.")
-        return self._user_svc
-
-    def _require_account(self) -> AccountService:
-        if self._account is None:
-            raise QuiltError("Client not connected. Call login() first.")
-        return self._account
-
-    def _require_command(self) -> CommandService:
-        if self._command is None:
-            raise QuiltError("Client not connected. Call login() first.")
-        return self._command
+        return self._connection
 
     async def _resolve_system_id(self, system_id: str | None = None) -> str:
         return system_id or await self.get_system_id()
@@ -279,7 +263,7 @@ class QuiltClient:
         self._system_id = None
         self._system_name = None
         self.invalidate_snapshot()
-        self._ensure_channel()
+        self._ensure_connection()
         logger.info("Login succeeded")
 
     async def refresh_token(self, context: TokenRefreshContext | None = None) -> None:
@@ -317,7 +301,7 @@ class QuiltClient:
 
     async def list_systems(self) -> list[SystemInfo]:
         """List all systems the user has access to."""
-        return await self._require_sysinfo().list_systems()
+        return await self._connected().sysinfo.list_systems()
 
     async def get_system_id(self, home: str | None = None) -> str:
         """Get primary system ID, cached after first call.
@@ -400,7 +384,7 @@ class QuiltClient:
 
     async def _fetch_snapshot(self, system_id: str) -> SystemSnapshot:
         """Fetch a snapshot, keeping newer device reports from ones still in use."""
-        snapshot = await self._require_hds().get_system(system_id)
+        snapshot = await self._connected().hds.get_system(system_id)
         # Looked up after the fetch, so updates that arrived during it count.
         live = [ref for ref in self._live_snapshots.get(system_id, ()) if ref() is not None]
         for ref in live:
@@ -418,7 +402,7 @@ class QuiltClient:
         stale; refetch it (or ``invalidate_snapshot()`` when using the snapshot cache).
         """
         sid = await self._resolve_system_id(system_id)
-        return await self._require_hds().get_system_version(sid)
+        return await self._connected().hds.get_system_version(sid)
 
     # --- single-object fetches (no full snapshot) ---
     # Each returns one object straight from the server. Hardware attributes (model_sku,
@@ -428,47 +412,47 @@ class QuiltClient:
 
     async def get_space(self, space_id: str) -> Space:
         """Fetch one space from the server."""
-        return await self._require_hds().get_space(space_id)
+        return await self._connected().hds.get_space(space_id)
 
     async def get_indoor_unit(self, indoor_unit_id: str) -> IndoorUnit:
         """Fetch one indoor unit from the server."""
-        return await self._require_hds().get_indoor_unit(indoor_unit_id)
+        return await self._connected().hds.get_indoor_unit(indoor_unit_id)
 
     async def get_outdoor_unit(self, outdoor_unit_id: str) -> OutdoorUnit:
         """Fetch one outdoor unit from the server."""
-        return await self._require_hds().get_outdoor_unit(outdoor_unit_id)
+        return await self._connected().hds.get_outdoor_unit(outdoor_unit_id)
 
     async def get_controller(self, controller_id: str) -> Controller:
         """Fetch one controller (Dial) from the server."""
-        return await self._require_hds().get_controller(controller_id)
+        return await self._connected().hds.get_controller(controller_id)
 
     async def get_quilt_smart_module(self, qsm_id: str) -> QuiltSmartModule:
         """Fetch one Quilt Smart Module from the server."""
-        return await self._require_hds().get_quilt_smart_module(qsm_id)
+        return await self._connected().hds.get_quilt_smart_module(qsm_id)
 
     async def get_comfort_setting(self, comfort_setting_id: str) -> ComfortSetting:
         """Fetch one comfort setting from the server."""
-        return await self._require_hds().get_comfort_setting(comfort_setting_id)
+        return await self._connected().hds.get_comfort_setting(comfort_setting_id)
 
     async def get_remote_sensor(self, sensor_id: str) -> RemoteSensor:
         """Fetch one remote sensor from the server."""
-        return await self._require_hds().get_remote_sensor(sensor_id)
+        return await self._connected().hds.get_remote_sensor(sensor_id)
 
     async def get_controller_remote_sensor(self, sensor_id: str) -> ControllerRemoteSensor:
         """Fetch one Dial-paired remote sensor from the server."""
-        return await self._require_hds().get_controller_remote_sensor(sensor_id)
+        return await self._connected().hds.get_controller_remote_sensor(sensor_id)
 
     async def get_schedule_day(self, schedule_day_id: str) -> ScheduleDay:
         """Fetch one schedule day from the server."""
-        return await self._require_hds().get_schedule_day(schedule_day_id)
+        return await self._connected().hds.get_schedule_day(schedule_day_id)
 
     async def get_schedule_week(self, schedule_week_id: str) -> ScheduleWeek:
         """Fetch one schedule week from the server."""
-        return await self._require_hds().get_schedule_week(schedule_week_id)
+        return await self._connected().hds.get_schedule_week(schedule_week_id)
 
     async def get_software_update_info(self, info_id: str) -> SoftwareUpdateInfo:
         """Fetch one software-update record from the server."""
-        return await self._require_hds().get_software_update_info(info_id)
+        return await self._connected().hds.get_software_update_info(info_id)
 
     def invalidate_snapshot(self) -> None:
         """Discard the cached snapshot so the next call fetches fresh data.
@@ -531,7 +515,7 @@ class QuiltClient:
             ValueError: if a setpoint is given for DRY mode, which has none, or is not
                 between 8 and 40 °C.
         """
-        hds = self._require_hds()
+        hds = self._connected().hds
         snapshot: SystemSnapshot | None = None
         if isinstance(space, str):
             # Resolved from the default home's snapshot, which then also holds its presets.
@@ -573,7 +557,7 @@ class QuiltClient:
             unoccupied_timeout_s: Seconds of no-presence before auto-away.
             occupied_timeout_s: Seconds of presence before auto-return.
         """
-        hds = self._require_hds()
+        hds = self._connected().hds
         space = await self._resolve_snapshot_item(
             space, items=lambda snapshot: snapshot.spaces, kind="Space"
         )
@@ -605,7 +589,7 @@ class QuiltClient:
 
         Returns the updated Dial as the server reports it (hardware fields are None).
         """
-        hds = self._require_hds()
+        hds = self._connected().hds
         controller = await self._resolve_snapshot_item(
             controller, items=lambda snapshot: snapshot.controllers, kind="Controller"
         )
@@ -641,7 +625,7 @@ class QuiltClient:
             idu: An ``IndoorUnit`` object (no snapshot lookup needed) **or** an
                  IDU ID string (snapshot is fetched to resolve the object).
         """
-        hds = self._require_hds()
+        hds = self._connected().hds
         idu = await self._resolve_snapshot_item(
             idu,
             items=lambda snapshot: snapshot.indoor_units,
@@ -683,7 +667,7 @@ class QuiltClient:
         All parameters are optional; omitted fields keep their current value.
         Set a fence value to 0.0 to clear it (returns to max-range detection).
         """
-        hds = self._require_hds()
+        hds = self._connected().hds
         idu = await self._resolve_snapshot_item(
             idu,
             items=lambda snapshot: snapshot.indoor_units,
@@ -722,7 +706,7 @@ class QuiltClient:
             setting: A ``ComfortSetting`` object (no snapshot lookup needed)
                 **or** a setting ID string (snapshot resolves the object).
         """
-        hds = self._require_hds()
+        hds = self._connected().hds
         setting = await self._resolve_snapshot_item(
             setting,
             items=lambda snapshot: snapshot.comfort_settings,
@@ -741,11 +725,6 @@ class QuiltClient:
 
     # --- Indoor-unit self-test (DiagnosticService) ---
 
-    def _require_self_test(self) -> SelfTestService:
-        if self._self_test is None:
-            raise QuiltError("Client not connected. Call login() first.")
-        return self._self_test
-
     async def start_self_test(self, idu: IndoorUnit | str) -> None:
         """Start an indoor unit's diagnostic self-test (the app's "Run diagnostic test").
 
@@ -761,7 +740,7 @@ class QuiltClient:
         unit = await self._resolve_snapshot_item(
             idu, items=lambda snapshot: snapshot.indoor_units, kind="IndoorUnit"
         )
-        await self._require_self_test().start(unit)
+        await self._connected().self_test.start(unit)
         self.invalidate_snapshot()
 
     async def cancel_self_test(self, idu: IndoorUnit | str) -> None:
@@ -769,7 +748,7 @@ class QuiltClient:
         unit = await self._resolve_snapshot_item(
             idu, items=lambda snapshot: snapshot.indoor_units, kind="IndoorUnit"
         )
-        await self._require_self_test().cancel(unit)
+        await self._connected().self_test.cancel(unit)
         self.invalidate_snapshot()
 
     # --- Schedules ---
@@ -781,7 +760,7 @@ class QuiltClient:
         events: list[ScheduleEvent],
     ) -> ScheduleDay:
         """Create a new schedule day program from domain schedule events."""
-        hds = self._require_hds()
+        hds = self._connected().hds
         system_id = await self._resolve_system_id()
         return self._written(
             await hds.create_schedule_day(
@@ -798,7 +777,7 @@ class QuiltClient:
         days: list[ScheduleWeekDay] | None = None,
     ) -> ScheduleWeek:
         """Create a new schedule week from domain weekday mappings."""
-        hds = self._require_hds()
+        hds = self._connected().hds
         system_id = await self._resolve_system_id()
         return self._written(
             await hds.create_schedule_week(
@@ -815,7 +794,7 @@ class QuiltClient:
         days: list[ScheduleWeekDay],
     ) -> ScheduleWeek:
         """Update an existing schedule week with domain weekday mappings."""
-        hds = self._require_hds()
+        hds = self._connected().hds
         system_id = await self._resolve_system_id()
         return self._written(
             await hds.update_schedule_week(
@@ -828,7 +807,7 @@ class QuiltClient:
 
     async def delete_schedule_day(self, schedule_day_id: str) -> None:
         """Delete a schedule day program."""
-        await self._require_hds().delete_schedule_day(schedule_day_id)
+        await self._connected().hds.delete_schedule_day(schedule_day_id)
         self.invalidate_snapshot()
 
     async def update_schedule_day(
@@ -839,7 +818,7 @@ class QuiltClient:
         events: list[ScheduleEvent] | None = None,
     ) -> ScheduleDay:
         """Update an existing schedule day using domain schedule events."""
-        hds = self._require_hds()
+        hds = self._connected().hds
         system_id = await self._resolve_system_id()
         return self._written(
             await hds.update_schedule_day(
@@ -853,7 +832,7 @@ class QuiltClient:
 
     async def delete_schedule_week(self, schedule_week_id: str) -> None:
         """Delete a schedule week."""
-        await self._require_hds().delete_schedule_week(schedule_week_id)
+        await self._connected().hds.delete_schedule_week(schedule_week_id)
         self.invalidate_snapshot()
 
     async def set_schedule_execution(self, paused: bool) -> None:
@@ -862,7 +841,7 @@ class QuiltClient:
         Args:
             paused: True to pause all schedules, False to resume.
         """
-        hds = self._require_hds()
+        hds = self._connected().hds
         snapshot = await self.get_snapshot()
         loc = snapshot.primary_location
         if loc is None:
@@ -884,7 +863,7 @@ class QuiltClient:
     ) -> list[SpaceEnergyMetrics]:
         """Fetch energy metrics for a time range."""
         sid = await self._resolve_system_id(system_id)
-        return await self._require_sysinfo().get_energy_metrics(sid, start, end)
+        return await self._connected().sysinfo.get_energy_metrics(sid, start, end)
 
     # --- Telemetry cadence ---
 
@@ -906,7 +885,7 @@ class QuiltClient:
                 ``USER_ACTIVITY``).
             system_id: Target system; defaults to the client's resolved system.
         """
-        command = self._require_command()
+        command = self._connected().command
         sid = await self._resolve_system_id(system_id)
         await command.request_fast_updates(sid, reason)
 
@@ -956,7 +935,7 @@ class QuiltClient:
             s.on_delete(snapshot.remove)  # deletions never reach the update callbacks
             await s.run_forever()
         """
-        channel = self._require_channel()
+        channel = self._connected().channel
         stream = NotifierStream.create(
             channel,
             topics,
@@ -975,7 +954,7 @@ class QuiltClient:
 
     async def get_current_user(self) -> User:
         """Get the currently authenticated user."""
-        return await self._require_user_service().get_current_user()
+        return await self._connected().user.get_current_user()
 
     async def update_current_user(
         self,
@@ -985,7 +964,7 @@ class QuiltClient:
         phone_number: str | None = None,
     ) -> User:
         """Update current user's first/last name and optional phone number."""
-        return await self._require_user_service().update_current_user(
+        return await self._connected().user.update_current_user(
             first_name=first_name,
             last_name=last_name,
             phone_number=phone_number,
@@ -1003,11 +982,6 @@ class QuiltClient:
     # expands to every room or every indoor unit: the wire's system-wide target is not used,
     # because the app never sends it. Objects carry their home, so they reach it even when it
     # isn't the client's default one; IDs are taken to be in ``system_id`` or the default home.
-
-    def _require_actions(self) -> ActionService:
-        if self._actions is None:
-            raise QuiltError("Client not connected. Call login() first.")
-        return self._actions
 
     async def _submit(
         self,
@@ -1050,7 +1024,7 @@ class QuiltClient:
         targets = _actions.build_targets(
             rooms=list(dict.fromkeys(room_ids)), indoor_units=list(dict.fromkeys(unit_ids))
         )
-        outcome = await self._require_actions().submit(sid, build(targets))
+        outcome = await self._connected().actions.submit(sid, build(targets))
         self.invalidate_snapshot()
         return outcome
 
@@ -1169,25 +1143,25 @@ class QuiltClient:
     async def list_system_users(self, system_id: str | None = None) -> SystemUsers:
         """Administrators, members and pending invitations for the system."""
         sid = await self._resolve_system_id(system_id)
-        return await self._require_account().list_system_users(sid)
+        return await self._connected().account.list_system_users(sid)
 
     async def get_access_role(self, system_id: str | None = None) -> AccessRole:
         """The signed-in user's role in the system (admin or member)."""
         sid = await self._resolve_system_id(system_id)
-        return await self._require_account().get_access_role(sid)
+        return await self._connected().account.get_access_role(sid)
 
     async def list_pending_invitations(self) -> list[Invitation]:
         """Invitations the signed-in user has received and not yet answered."""
-        return await self._require_account().list_pending_invitations()
+        return await self._connected().account.list_pending_invitations()
 
     async def get_partner_details(self) -> PartnerDetails | None:
         """The installer partner the signed-in user belongs to, or None for homeowners."""
-        return await self._require_account().get_partner_details()
+        return await self._connected().account.get_partner_details()
 
     async def get_data_sharing(self, system_id: str | None = None) -> SystemDataSharing:
         """Whether the system shares its data with an installer partner."""
         sid = await self._resolve_system_id(system_id)
-        return await self._require_account().get_data_sharing(sid)
+        return await self._connected().account.get_data_sharing(sid)
 
     async def list_certified_partners(self, system_id: str | None = None) -> list[PartnerProfile]:
         """Certified installer partners for the system's location.
@@ -1195,7 +1169,7 @@ class QuiltClient:
         Raises ``QuiltPreconditionError`` when the system has no address set.
         """
         sid = await self._resolve_system_id(system_id)
-        return await self._require_account().list_certified_partners(sid)
+        return await self._connected().account.list_certified_partners(sid)
 
     async def list_partner_organizations_for_address(
         self, postal_code: str, country_code: str
@@ -1206,18 +1180,18 @@ class QuiltClient:
         onboarding before a system exists. ``country_code`` is an ISO 3166-1 code such as
         ``"US"``.
         """
-        return await self._require_account().list_partner_organizations_for_address(
+        return await self._connected().account.list_partner_organizations_for_address(
             postal_code, country_code
         )
 
     async def list_user_tasks(self, system_id: str | None = None) -> list[UserTask]:
         """Tasks the app would prompt about for the system, such as data-sharing consent."""
         sid = await self._resolve_system_id(system_id)
-        return await self._require_account().list_user_tasks(sid)
+        return await self._connected().account.list_user_tasks(sid)
 
     async def get_user_attributes(self) -> UserAttributes:
         """Get current user's additional attributes."""
-        return await self._require_user_service().get_user_attributes()
+        return await self._connected().user.get_user_attributes()
 
     async def patch_user_attributes(
         self,
@@ -1225,7 +1199,7 @@ class QuiltClient:
         declared_user_type: DeclaredUserType,
     ) -> UserAttributes:
         """Patch current user's additional attributes."""
-        return await self._require_user_service().patch_user_attributes(
+        return await self._connected().user.patch_user_attributes(
             declared_user_type=declared_user_type,
         )
 
@@ -1237,17 +1211,10 @@ class QuiltClient:
         for stream in streams:
             with contextlib.suppress(Exception):
                 await stream.stop()
-        if self._channel is not None:
-            await self._channel.close()
-            self._channel = None
+        if self._connection is not None:
+            await self._connection.channel.close()
+            self._connection = None
         self._token = None
-        self._hds = None
-        self._sysinfo = None
-        self._user_svc = None
-        self._command = None
-        self._account = None
-        self._actions = None
-        self._self_test = None
         self.invalidate_snapshot()  # or get_snapshot() would keep answering from the cache
 
     async def __aenter__(self) -> Self:
