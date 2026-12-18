@@ -178,6 +178,8 @@ def test_unreadable_aws_config_is_a_quilt_error(
     [
         {"id_token": "i", "refresh_token": "r", "expires_at": "tomorrow"},
         {"id_token": "i", "refresh_token": "r", "expires_at": float("nan")},
+        {"id_token": "i", "refresh_token": "r", "expires_at": float("inf")},
+        {"id_token": "i", "refresh_token": "r", "expires_at": 10**400},
         {"id_token": None, "refresh_token": "r", "expires_at": 1},
         {"id_token": "i"},
     ],
