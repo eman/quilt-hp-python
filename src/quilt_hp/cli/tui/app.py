@@ -20,16 +20,10 @@ from quilt_hp.cli.tui.home import HomeScreen
 from quilt_hp.cli.tui.styles import _APP_CSS
 from quilt_hp.client import QuiltClient
 from quilt_hp.exceptions import QuiltAuthError
-from quilt_hp.models.controller import Controller
-from quilt_hp.models.indoor_unit import IndoorUnit
-from quilt_hp.models.outdoor_unit import OutdoorUnit
-from quilt_hp.models.qsm import QuiltSmartModule
-from quilt_hp.models.sensor import RemoteSensor
 
 if TYPE_CHECKING:
     from textual.notifications import SeverityLevel
 
-    from quilt_hp.models.space import Space
     from quilt_hp.models.system import SystemSnapshot
     from quilt_hp.services.streaming import NotifierStream
 
@@ -243,26 +237,21 @@ class QuiltApp(App[None]):
 
         # Stream callbacks are invoked from within async code on the same event
         # loop — call UI dispatch methods directly (no call_from_thread).
-        stream.on_space_update(self._dispatch_space)
-        stream.on_indoor_unit_update(self._dispatch_idu)
-        stream.on_outdoor_unit_update(self._dispatch_odu)
-        stream.on_controller_update(self._dispatch_ctrl)
-        stream.on_qsm_update(self._dispatch_qsm)
-        stream.on_remote_sensor_update(self._dispatch_remote_sensor)
-        # Presets, schedules, locations and firmware updates: whole objects, merged likewise.
-        for register, apply, kind in (
-            (stream.on_comfort_setting_update, "apply_comfort_setting", "comfort_setting"),
-            (stream.on_schedule_day_update, "apply_schedule_day", "schedule_day"),
-            (stream.on_schedule_week_update, "apply_schedule_week", "schedule_week"),
-            (stream.on_location_update, "apply_location", "location"),
-            (stream.on_software_update_info, "apply_software_update_info", "software_update_info"),
-            (
-                stream.on_controller_remote_sensor_update,
-                "apply_controller_remote_sensor",
-                "controller_remote_sensor",
-            ),
+        for register, kind in (
+            (stream.on_space_update, "space"),
+            (stream.on_indoor_unit_update, "indoor_unit"),
+            (stream.on_outdoor_unit_update, "outdoor_unit"),
+            (stream.on_controller_update, "controller"),
+            (stream.on_qsm_update, "qsm"),
+            (stream.on_remote_sensor_update, "remote_sensor"),
+            (stream.on_controller_remote_sensor_update, "controller_remote_sensor"),
+            (stream.on_software_update_info, "software_update_info"),
+            (stream.on_comfort_setting_update, "comfort_setting"),
+            (stream.on_schedule_day_update, "schedule_day"),
+            (stream.on_schedule_week_update, "schedule_week"),
+            (stream.on_location_update, "location"),
         ):
-            register(functools.partial(self._dispatch_whole, apply, kind))
+            register(functools.partial(self._dispatch_update, kind))
         stream.on_delete(self._dispatch_delete)
         stream.on_error(self._on_stream_error)
 
@@ -334,40 +323,11 @@ class QuiltApp(App[None]):
         if callable(hook):
             hook(kind, entity)
 
-    def _dispatch_space(self, space: Space) -> None:
+    def _dispatch_update(self, kind: str, entity: Any) -> None:
+        """Merge an update into the snapshot, then tell the active screen."""
         if self._snapshot:
-            space = self._snapshot.apply_space(space)
-        self._notify_screen("space", space)
-
-    def _dispatch_idu(self, idu: IndoorUnit) -> None:
-        if self._snapshot:
-            idu = self._snapshot.apply_indoor_unit(idu)
-        self._notify_screen("indoor_unit", idu)
-
-    def _dispatch_odu(self, odu: OutdoorUnit) -> None:
-        if self._snapshot:
-            odu = self._snapshot.apply_outdoor_unit(odu)
-        self._notify_screen("outdoor_unit", odu)
-
-    def _dispatch_ctrl(self, ctrl: Controller) -> None:
-        if self._snapshot:
-            ctrl = self._snapshot.apply_controller(ctrl)
-        self._notify_screen("controller", ctrl)
-
-    def _dispatch_qsm(self, qsm: QuiltSmartModule) -> None:
-        if self._snapshot:
-            qsm = self._snapshot.apply_qsm(qsm)
-        self._notify_screen("qsm", qsm)
-
-    def _dispatch_whole(self, apply: str, kind: str, entity: Any) -> None:
-        if self._snapshot:
-            entity = getattr(self._snapshot, apply)(entity)
+            entity = getattr(self._snapshot, f"apply_{kind}")(entity)
         self._notify_screen(kind, entity)
-
-    def _dispatch_remote_sensor(self, rs: RemoteSensor) -> None:
-        if self._snapshot:
-            rs = self._snapshot.apply_remote_sensor(rs)
-        self._notify_screen("remote_sensor", rs)
 
     async def on_unmount(self) -> None:
         stream = self._stream
