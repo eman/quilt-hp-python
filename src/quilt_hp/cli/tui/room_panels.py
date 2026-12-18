@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from rich.text import Text
-from textual.screen import Screen
 from textual.widgets import DataTable, OptionList, Static
 
-from quilt_hp.cli.tui.base import SnapshotHost
+from quilt_hp.cli.tui.base import LiveScreen
 from quilt_hp.cli.tui.devices import _KIND_LABELS, _details
 from quilt_hp.cli.tui.format import (
     _fmt_state,
@@ -37,11 +35,9 @@ from quilt_hp.models.enums import (
 )
 
 if TYPE_CHECKING:
-    from quilt_hp.client import QuiltClient
     from quilt_hp.models.controller import Controller
     from quilt_hp.models.indoor_unit import IndoorUnit
     from quilt_hp.models.space import Space
-    from quilt_hp.models.system import SystemSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -58,33 +54,15 @@ _CONTROL_LABELS = {
 _LIGHT_STEP = 0.1
 
 
-class RoomPanels(Screen[None]):
+class RoomPanels(LiveScreen):
     """What the Room screen shows: the room's state and how each tab's panels render it."""
 
     space_id: str
-    _snapshot: SystemSnapshot
-    _client: QuiltClient
     _raw: bool
     _energy: EnergySummary | None
     _energy_error: str | None
 
     # ── Shared state ────────────────────────────────────────────
-
-    @property
-    def snapshot(self) -> SystemSnapshot:
-        with contextlib.suppress(Exception):
-            app = self.app
-            if isinstance(app, SnapshotHost) and app.snapshot is not None:
-                return app.snapshot
-        return self._snapshot
-
-    @property
-    def use_f(self) -> bool:
-        with contextlib.suppress(Exception):
-            app = self.app
-            if isinstance(app, SnapshotHost):
-                return app.use_f
-        return False
 
     @property
     def space(self) -> Space | None:

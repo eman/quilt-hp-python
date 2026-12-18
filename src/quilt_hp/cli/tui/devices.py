@@ -11,10 +11,9 @@ from rich.text import Text
 from textual import on, work
 from textual.binding import Binding
 from textual.containers import VerticalScroll
-from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Static
 
-from quilt_hp.cli.tui.base import SnapshotHost
+from quilt_hp.cli.tui.base import LiveScreen
 from quilt_hp.cli.tui.dialogs import ConfirmScreen, TextDialog
 from quilt_hp.cli.tui.format import _tc
 from quilt_hp.cli.tui.views import (
@@ -66,7 +65,7 @@ def _self_test(idu: IndoorUnit) -> str:
     return f"running ({mode}, {coordination})"
 
 
-class DevicesScreen(Screen[None]):
+class DevicesScreen(LiveScreen):
     """One row per device, grouped by room; the selected device's details below."""
 
     DEFAULT_CSS = """
@@ -92,27 +91,9 @@ class DevicesScreen(Screen[None]):
     }
 
     def __init__(self, snapshot: SystemSnapshot, client: QuiltClient) -> None:
-        super().__init__()
-        self._snapshot = snapshot
-        self._client = client
+        super().__init__(snapshot, client)
         self._rows: list[DeviceView] = []
         self._raw = False
-
-    @property
-    def snapshot(self) -> SystemSnapshot:
-        with contextlib.suppress(Exception):
-            app = self.app
-            if isinstance(app, SnapshotHost) and app.snapshot is not None:
-                return app.snapshot
-        return self._snapshot
-
-    @property
-    def use_f(self) -> bool:
-        with contextlib.suppress(Exception):
-            app = self.app
-            if isinstance(app, SnapshotHost):
-                return app.use_f
-        return False
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -184,22 +165,7 @@ class DevicesScreen(Screen[None]):
         row = self._selected_row()
         return True if row is not None and row.kind == kind else None
 
-    # ── Live updates and actions ────────────────────────────────
-
-    def snapshot_changed(self, _kind: str, _entity: object) -> None:
-        self.render_all()
-
-    def on_screen_resume(self) -> None:
-        # Catch up on updates that arrived while a dialog (e.g. help) was on top.
-        self.render_all()
-
-    def refresh_units(self) -> None:
-        # Also called after stream recovery adopts a new snapshot: rebuild rows and details
-        # together so the detail pane never reads a device that has gone.
-        self.render_all()
-
-    def action_back(self) -> None:
-        self.app.pop_screen()
+    # ── Actions ─────────────────────────────────────────────────
 
     def action_toggle_raw(self) -> None:
         self._raw = not self._raw
@@ -347,16 +313,7 @@ class DevicesScreen(Screen[None]):
         except Exception as exc:
             logger.warning("Devices refresh failed: %s", exc)
             return
-        self._snapshot = snap
-        app = self.app
-        if isinstance(app, SnapshotHost):
-            app.update_snapshot(snap)
-        self.render_all()
-
-    def action_toggle_units(self) -> None:
-        app = self.app
-        if isinstance(app, SnapshotHost):
-            app.use_f = not app.use_f
+        self._adopt(snap)
 
 
 def _cells(row: DeviceView) -> tuple[Text, ...]:

@@ -18,7 +18,6 @@ from quilt_hp.cli.constants import (
     SETPOINT_MIN_C,
     clamp_setpoint_c,
 )
-from quilt_hp.cli.tui.base import SnapshotHost
 from quilt_hp.cli.tui.controls import (
     STEP_C,
     STEP_F_IN_C,
@@ -110,10 +109,8 @@ class RoomScreen(RoomPanels):
         client: QuiltClient,
         tab: str = "overview",
     ) -> None:
-        super().__init__()
+        super().__init__(snapshot, client)
         self.space_id = space_id
-        self._snapshot = snapshot  # fallback when not attached to a QuiltApp
-        self._client = client
         self._initial_tab = tab
         self._raw = False
         self._energy: EnergySummary | None = None
@@ -175,22 +172,11 @@ class RoomScreen(RoomPanels):
 
     # ── Live updates ────────────────────────────────────────────
 
-    def snapshot_changed(self, kind: str, _entity: object) -> None:
-        self._reconcile()
-
-    def on_screen_resume(self) -> None:
-        """Catch up after a dialog (help, settings, a setpoint) closes: while one is open,
-        live updates go to the dialog, not to this screen."""
-        self._reconcile()
-
-    def _reconcile(self) -> None:
+    def catch_up(self) -> None:
         if self.space is None:
             self.notify("This room was removed from the system.")
             self.app.pop_screen()
             return
-        self.render_all()
-
-    def refresh_units(self) -> None:
         self.render_all()
 
     @work(exclusive=True, group="room-energy")
@@ -216,9 +202,6 @@ class RoomScreen(RoomPanels):
 
     # ── Navigation ──────────────────────────────────────────────
 
-    def action_back(self) -> None:
-        self.app.pop_screen()
-
     def action_tab(self, tab: str) -> None:
         self.query_one("#room-tabs", TabbedContent).active = f"tab-{tab}"
 
@@ -233,11 +216,6 @@ class RoomScreen(RoomPanels):
     def action_toggle_raw(self) -> None:
         self._raw = not self._raw
         self.render_all()
-
-    def action_toggle_units(self) -> None:
-        app = self.app
-        if isinstance(app, SnapshotHost):
-            app.use_f = not app.use_f
 
     # ── Controls ────────────────────────────────────────────────
 

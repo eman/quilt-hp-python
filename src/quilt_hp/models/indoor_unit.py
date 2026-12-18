@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar
 
 from quilt_hp.const import (
     ABSENT_FAN_SPEED_MODE_SENTINEL,
@@ -199,19 +199,6 @@ class IndoorUnitCommands:
     fallback_control_command: FallbackControlCommand
 
 
-def _safe_condition_state(value: int) -> ConditionState:
-    """``ConditionState`` for a raw wire value, tolerating unknown integers.
-
-    proto3 preserves unknown enum integers, so a firmware/backend that adds a
-    new condition state would otherwise make ``ConditionState(value)`` raise.
-    Mirrors the defensive fallback used elsewhere (e.g. ``OutdoorUnit.hvac_state``).
-    """
-    try:
-        return ConditionState(value)
-    except ValueError:
-        return ConditionState.UNSPECIFIED
-
-
 @dataclass(slots=True)
 class IndoorUnitConditions:
     """IDU diagnostic conditions (ODU-linked conditions included).
@@ -272,7 +259,10 @@ class IndoorUnitConditions:
         Unknown wire values (proto3 preserves them) fall back to
         ``UNSPECIFIED`` rather than raising.
         """
-        return {name: _safe_condition_state(getattr(self, name)) for name in self.FIELD_NAMES}
+        return {
+            name: enum_or(ConditionState, getattr(self, name), ConditionState.UNSPECIFIED)
+            for name in self.FIELD_NAMES
+        }
 
     @property
     def active(self) -> list[str]:
@@ -497,140 +487,155 @@ class IndoorUnit:
         return None
 
 
-def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> IndoorUnit:
-    """Internal: convert a proto IndoorUnit to our model.
+def _performance_data(proto: Any) -> IndoorUnitPerformanceData | None:
+    pd: Any = present_submsg(proto, "performance_data")
+    if pd is None:
+        return None
+    return IndoorUnitPerformanceData(
+        measurement_interval_s=pd.measurement_interval_s,
+        energy_measurement_j=pd.energy_measurement_j,
+        hvac_mode=enum_or(HVACMode, pd.hvac_mode, HVACMode.UNSPECIFIED),
+        hvac_state=enum_or(HVACState, pd.hvac_state, HVACState.UNSPECIFIED),
+        actual_fan_speed_rpm=pd.actual_fan_speed_rpm,
+        outlet_temperature_c=pd.outlet_temperature_c,
+        inlet_temperature_c=pd.inlet_temperature_c,
+        inlet_humidity_pct=pd.inlet_humidity_pct,
+        coil_temperature_c=pd.coil_temperature_c,
+        gas_pipe_temperature_c=pd.gas_pipe_temperature_c,
+        liquid_pipe_temperature_c=pd.liquid_pipe_temperature_c,
+        updated_at=timestamp_or_none(getattr(pd, "updated_ts", None)),
+    )
 
-    Sub-messages absent from a sparse stream diff parse to ``None`` (for
-    optional model fields) or to placeholder values named in ``missing_blocks``,
-    so ``SystemSnapshot.apply_indoor_unit`` keeps the existing data.  Presence is detected with ``HasField`` — proto3
-    truthiness cannot detect absent sub-messages.
-    """
-    from quilt_hp.models.enums import HVACMode, HVACState
 
-    pd = present_submsg(proto, "performance_data")
-    perf_data = None
-    if pd is not None:
-        pd = cast("Any", pd)
-        perf_data = IndoorUnitPerformanceData(
-            measurement_interval_s=pd.measurement_interval_s,
-            energy_measurement_j=pd.energy_measurement_j,
-            hvac_mode=enum_or(HVACMode, pd.hvac_mode, HVACMode.UNSPECIFIED),
-            hvac_state=enum_or(HVACState, pd.hvac_state, HVACState.UNSPECIFIED),
-            actual_fan_speed_rpm=pd.actual_fan_speed_rpm,
-            outlet_temperature_c=pd.outlet_temperature_c,
-            inlet_temperature_c=pd.inlet_temperature_c,
-            inlet_humidity_pct=pd.inlet_humidity_pct,
-            coil_temperature_c=pd.coil_temperature_c,
-            gas_pipe_temperature_c=pd.gas_pipe_temperature_c,
-            liquid_pipe_temperature_c=pd.liquid_pipe_temperature_c,
-            updated_at=timestamp_or_none(getattr(pd, "updated_ts", None)),
-        )
+def _performance_metrics(proto: Any) -> IndoorUnitPerformanceMetrics | None:
+    pm: Any = present_submsg(proto, "performance_metrics")
+    if pm is None:
+        return None
+    return IndoorUnitPerformanceMetrics(
+        capacity_w=pm.capacity_w,
+        coefficient_of_performance=pm.coefficient_of_performance,
+        hvac_power_w=pm.hvac_power_w,
+        led_power_w=pm.led_power_w,
+        hvac_mode=enum_or(HVACMode, pm.hvac_mode, HVACMode.UNSPECIFIED),
+        hvac_state=enum_or(HVACState, pm.hvac_state, HVACState.UNSPECIFIED),
+        measurement_duration_s=pm.measurement_duration_s,
+        energy_total_j=pm.energy_total_j,
+        hvac_energy_j=pm.hvac_energy_j,
+        led_energy_j=pm.led_energy_j,
+        odu_usage_fraction=getattr(pm, "odu_usage_fraction", 0.0),
+        updated_at=timestamp_or_none(getattr(pm, "updated_ts", None)),
+    )
 
-    pm = present_submsg(proto, "performance_metrics")
-    perf_metrics = None
-    if pm is not None:
-        pm = cast("Any", pm)
-        perf_metrics = IndoorUnitPerformanceMetrics(
-            capacity_w=pm.capacity_w,
-            coefficient_of_performance=pm.coefficient_of_performance,
-            hvac_power_w=pm.hvac_power_w,
-            led_power_w=pm.led_power_w,
-            hvac_mode=enum_or(HVACMode, pm.hvac_mode, HVACMode.UNSPECIFIED),
-            hvac_state=enum_or(HVACState, pm.hvac_state, HVACState.UNSPECIFIED),
-            measurement_duration_s=pm.measurement_duration_s,
-            energy_total_j=pm.energy_total_j,
-            hvac_energy_j=pm.hvac_energy_j,
-            led_energy_j=pm.led_energy_j,
-            odu_usage_fraction=getattr(pm, "odu_usage_fraction", 0.0),
-            updated_at=timestamp_or_none(getattr(pm, "updated_ts", None)),
-        )
 
-    hvac_inputs = None
-    hi = present_submsg(proto, "hvac_inputs")
-    if hi is not None:
-        hi = cast("Any", hi)
-        hvac_inputs = IndoorUnitHvacInputs(
-            external_ambient_temperature_c=hi.external_ambient_temperature_c,
-            ambient_temperature_source=enum_or(
-                AmbientTemperatureSource,
-                hi.ambient_temperature_source,
-                AmbientTemperatureSource.UNSPECIFIED,
-            ),
-            temperature_setpoint_c=hi.temperature_setpoint_c,
-            hvac_mode=enum_or(HVACMode, hi.hvac_mode, HVACMode.UNSPECIFIED),
-            hvac_state=enum_or(HVACState, hi.hvac_state, HVACState.UNSPECIFIED),
-            hvac_controller_type=enum_or(
-                HvacControllerType, hi.hvac_controller_type, HvacControllerType.UNSPECIFIED
-            ),
-            updated_at=timestamp_or_none(getattr(hi, "updated_ts", None)),
-        )
+def _hvac_inputs(proto: Any) -> IndoorUnitHvacInputs | None:
+    hi: Any = present_submsg(proto, "hvac_inputs")
+    if hi is None:
+        return None
+    return IndoorUnitHvacInputs(
+        external_ambient_temperature_c=hi.external_ambient_temperature_c,
+        ambient_temperature_source=enum_or(
+            AmbientTemperatureSource,
+            hi.ambient_temperature_source,
+            AmbientTemperatureSource.UNSPECIFIED,
+        ),
+        temperature_setpoint_c=hi.temperature_setpoint_c,
+        hvac_mode=enum_or(HVACMode, hi.hvac_mode, HVACMode.UNSPECIFIED),
+        hvac_state=enum_or(HVACState, hi.hvac_state, HVACState.UNSPECIFIED),
+        hvac_controller_type=enum_or(
+            HvacControllerType, hi.hvac_controller_type, HvacControllerType.UNSPECIFIED
+        ),
+        updated_at=timestamp_or_none(getattr(hi, "updated_ts", None)),
+    )
 
-    commands = None
-    cmd = present_submsg(proto, "commands")
-    if cmd is not None:
-        cmd = cast("Any", cmd)
-        commands = IndoorUnitCommands(
-            fallback_control_command=enum_or(
-                FallbackControlCommand,
-                cmd.fallback_control_command,
-                FallbackControlCommand.UNSPECIFIED,
-            ),
-        )
 
-    conditions = None
-    co = present_submsg(proto, "conditions")
-    if co is not None:
-        co = cast("Any", co)
-        conditions = IndoorUnitConditions(
-            mode_conflict=co.mode_conflict,
-            anti_cold_wind=co.anti_cold_wind,
-            abnormal_outdoor_air_temperature=co.abnormal_outdoor_air_temperature,
-            hvac_mode_switching_delay=co.hvac_mode_switching_delay,
-            defrost_cycle=co.defrost_cycle,
-            safety_heating=co.safety_heating,
-            oil_return=co.oil_return,
-            modbus_communication_error=co.modbus_communication_error,
-            coil_preheat=co.coil_preheat,
-            mode_conflict_avoidance=co.mode_conflict_avoidance,
-            outdoor_unit_communication_error=co.outdoor_unit_communication_error,
-            compressor_minimum_run_time=co.compressor_minimum_run_time,
-            updated_at=timestamp_or_none(getattr(co, "updated_ts", None)),
-        )
+def _commands(proto: Any) -> IndoorUnitCommands | None:
+    cmd: Any = present_submsg(proto, "commands")
+    if cmd is None:
+        return None
+    return IndoorUnitCommands(
+        fallback_control_command=enum_or(
+            FallbackControlCommand,
+            cmd.fallback_control_command,
+            FallbackControlCommand.UNSPECIFIED,
+        ),
+    )
 
-    presence_state = None
-    pres = present_submsg(proto, "presence")
-    if pres is not None:
-        pres = cast("Any", pres)
-        presence_state = IndoorUnitPresence(
-            sensor0_presence=enum_or(Presence, pres.sensor_0_presence, Presence.UNSPECIFIED),
-            sensor1_presence=enum_or(Presence, pres.sensor_1_presence, Presence.UNSPECIFIED),
-            updated_at=timestamp_or_none(getattr(pres, "updated_ts", None)),
-        )
 
-    occupancy_state = None
-    occ = present_submsg(proto, "occupancy")
-    if occ is not None:
-        occ = cast("Any", occ)
-        occupancy_state = IndoorUnitOccupancy(
-            occupancy_state=occ.occupancy_state,
-            updated_at=timestamp_or_none(getattr(occ, "updated_ts", None)),
-        )
+def _conditions(proto: Any) -> IndoorUnitConditions | None:
+    co: Any = present_submsg(proto, "conditions")
+    if co is None:
+        return None
+    return IndoorUnitConditions(
+        mode_conflict=co.mode_conflict,
+        anti_cold_wind=co.anti_cold_wind,
+        abnormal_outdoor_air_temperature=co.abnormal_outdoor_air_temperature,
+        hvac_mode_switching_delay=co.hvac_mode_switching_delay,
+        defrost_cycle=co.defrost_cycle,
+        safety_heating=co.safety_heating,
+        oil_return=co.oil_return,
+        modbus_communication_error=co.modbus_communication_error,
+        coil_preheat=co.coil_preheat,
+        mode_conflict_avoidance=co.mode_conflict_avoidance,
+        outdoor_unit_communication_error=co.outdoor_unit_communication_error,
+        compressor_minimum_run_time=co.compressor_minimum_run_time,
+        updated_at=timestamp_or_none(getattr(co, "updated_ts", None)),
+    )
 
-    st = present_submsg(proto, "settings")
-    if st is not None:
-        st = cast("Any", st)
-        settings = IndoorUnitSettings(
-            name=st.name,
-            description=st.description,
-            light_brightness_default_percent=st.light_brightness_default_percent,
-            presence_fence_left_m=st.presence_fence_left_m,
-            presence_fence_right_m=st.presence_fence_right_m,
-            presence_fence_forward_m=st.presence_fence_forward_m,
-            radar_sensor_distance_from_floor_m=st.radar_sensor_distance_from_floor_m,
-            outdoor_unit_port_raw=getattr(st, "assigned_outdoor_unit_terminal_port", 0),
-        )
-    else:
-        settings = IndoorUnitSettings(
+
+def _presence(proto: Any) -> IndoorUnitPresence | None:
+    pres: Any = present_submsg(proto, "presence")
+    if pres is None:
+        return None
+    return IndoorUnitPresence(
+        sensor0_presence=enum_or(Presence, pres.sensor_0_presence, Presence.UNSPECIFIED),
+        sensor1_presence=enum_or(Presence, pres.sensor_1_presence, Presence.UNSPECIFIED),
+        updated_at=timestamp_or_none(getattr(pres, "updated_ts", None)),
+    )
+
+
+def _occupancy(proto: Any) -> IndoorUnitOccupancy | None:
+    occ: Any = present_submsg(proto, "occupancy")
+    if occ is None:
+        return None
+    return IndoorUnitOccupancy(
+        occupancy_state=occ.occupancy_state,
+        updated_at=timestamp_or_none(getattr(occ, "updated_ts", None)),
+    )
+
+
+def _climate_state(proto: Any) -> IndoorUnitClimate | None:
+    cs: Any = present_submsg(proto, "climate_state")
+    if cs is None:
+        return None
+    return IndoorUnitClimate(
+        is_valid=bool(cs.is_valid),
+        inlet_dew_point_c=cs.inlet_dew_point_c,
+        calculated_ambient_temperature_c=cs.calculated_ambient_temperature_c,
+        updated_at=timestamp_or_none(getattr(cs, "updated_ts", None)),
+    )
+
+
+def _test_state(proto: Any) -> IndoorUnitTestState | None:
+    ts: Any = present_submsg(proto, "test_state")
+    if ts is None:
+        return None
+    return IndoorUnitTestState(
+        test_mode=enum_or(IndoorUnitTestMode, ts.test_mode, IndoorUnitTestMode.UNSPECIFIED),
+        test_coordination=enum_or(
+            IndoorUnitTestCoordination,
+            ts.test_coordination,
+            IndoorUnitTestCoordination.UNSPECIFIED,
+        ),
+        test_phase=enum_or(IndoorUnitTestPhase, ts.test_phase, IndoorUnitTestPhase.UNSPECIFIED),
+        updated_at=timestamp_or_none(getattr(ts, "updated_ts", None)),
+        test_mode_changed_at=timestamp_or_none(getattr(ts, "test_mode_changed_ts", None)),
+    )
+
+
+def _settings(proto: Any) -> IndoorUnitSettings:
+    st: Any = present_submsg(proto, "settings")
+    if st is None:
+        return IndoorUnitSettings(
             name="",
             description="",
             light_brightness_default_percent=0.0,
@@ -639,30 +644,22 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             presence_fence_forward_m=0.0,
             radar_sensor_distance_from_floor_m=0.0,
         )
+    return IndoorUnitSettings(
+        name=st.name,
+        description=st.description,
+        light_brightness_default_percent=st.light_brightness_default_percent,
+        presence_fence_left_m=st.presence_fence_left_m,
+        presence_fence_right_m=st.presence_fence_right_m,
+        presence_fence_forward_m=st.presence_fence_forward_m,
+        radar_sensor_distance_from_floor_m=st.radar_sensor_distance_from_floor_m,
+        outdoor_unit_port_raw=getattr(st, "assigned_outdoor_unit_terminal_port", 0),
+    )
 
-    c = present_submsg(proto, "controls")
-    if c is not None:
-        c = cast("Any", c)
-        controls = IndoorUnitControls(
-            fan_speed=FanSpeed.from_wire(c.fan_speed_mode, c.fan_speed_percent),
-            fan_speed_mode_raw=c.fan_speed_mode,
-            fan_speed_percent_raw=c.fan_speed_percent,
-            unknown_louver_mode=unknown_value(LouverMode, c.louver_mode),
-            unknown_led_animation=unknown_value(LedAnimation, c.led_animation),
-            unknown_led_state=unknown_value(LightState, c.led_state),
-            louver_mode=(
-                enum_or(LouverMode, c.louver_mode, LouverMode.UNSPECIFIED)
-                if c.louver_mode is not None
-                else LouverMode.UNSPECIFIED
-            ),
-            louver_fixed_position=c.louver_fixed_position,
-            led_color_code=c.led_color_code,
-            led_brightness=c.led_color_brightness_percent,
-            led_animation=enum_or(LedAnimation, c.led_animation, LedAnimation.UNSPECIFIED),
-            led_state=enum_or(LightState, c.led_state, LightState.UNSPECIFIED),
-        )
-    else:
-        controls = IndoorUnitControls(
+
+def _controls(proto: Any) -> IndoorUnitControls:
+    c: Any = present_submsg(proto, "controls")
+    if c is None:
+        return IndoorUnitControls(
             fan_speed=FanSpeed.from_wire(0, 0.0),
             louver_mode=LouverMode.UNSPECIFIED,
             louver_fixed_position=LOUVER_FIXED_POSITION_SENTINEL,
@@ -670,31 +667,30 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             led_brightness=0.0,
             led_animation=LedAnimation.UNSPECIFIED,
         )
+    return IndoorUnitControls(
+        fan_speed=FanSpeed.from_wire(c.fan_speed_mode, c.fan_speed_percent),
+        fan_speed_mode_raw=c.fan_speed_mode,
+        fan_speed_percent_raw=c.fan_speed_percent,
+        unknown_louver_mode=unknown_value(LouverMode, c.louver_mode),
+        unknown_led_animation=unknown_value(LedAnimation, c.led_animation),
+        unknown_led_state=unknown_value(LightState, c.led_state),
+        louver_mode=(
+            enum_or(LouverMode, c.louver_mode, LouverMode.UNSPECIFIED)
+            if c.louver_mode is not None
+            else LouverMode.UNSPECIFIED
+        ),
+        louver_fixed_position=c.louver_fixed_position,
+        led_color_code=c.led_color_code,
+        led_brightness=c.led_color_brightness_percent,
+        led_animation=enum_or(LedAnimation, c.led_animation, LedAnimation.UNSPECIFIED),
+        led_state=enum_or(LightState, c.led_state, LightState.UNSPECIFIED),
+    )
 
-    s = present_submsg(proto, "state")
-    if s is not None:
-        s = cast("Any", s)
-        state = IndoorUnitState(
-            hvac_mode=enum_or(HVACMode, s.hvac_mode, HVACMode.UNSPECIFIED),
-            hvac_state=enum_or(HVACState, s.hvac_state, HVACState.UNSPECIFIED),
-            ambient_temperature_c=s.ambient_temperature_c,
-            ambient_humidity_percent=s.ambient_humidity_percent,
-            fan_speed_rpm=s.fan_speed_rpm,
-            fan_speed_setpoint_rpm=s.fan_speed_setpoint_rpm,
-            presence_detection_level=s.presence_detection_level,
-            temperature_setpoint_c=s.temperature_setpoint_c,
-            light_brightness_percent=s.light_brightness_percent,
-            inlet_temperature_c=s.inlet_temperature_c,
-            outlet_temperature_c=s.outlet_temperature_c,
-            calculated_ambient_temperature_c=s.calculated_ambient_temperature_c,
-            louver_angle_up_down_degrees=s.louver_angle_up_down_degrees,
-            test_mode=enum_or(
-                IndoorUnitTestMode, getattr(s, "test_mode", 0), IndoorUnitTestMode.UNSPECIFIED
-            ),
-            updated_at=timestamp_or_none(getattr(s, "updated_ts", None)),
-        )
-    else:
-        state = IndoorUnitState(
+
+def _state(proto: Any) -> IndoorUnitState:
+    s: Any = present_submsg(proto, "state")
+    if s is None:
+        return IndoorUnitState(
             hvac_mode=HVACMode.UNSPECIFIED,
             hvac_state=HVACState.UNSPECIFIED,
             ambient_temperature_c=0.0,
@@ -703,57 +699,53 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             fan_speed_setpoint_rpm=0.0,
             presence_detection_level=0.0,
         )
+    return IndoorUnitState(
+        hvac_mode=enum_or(HVACMode, s.hvac_mode, HVACMode.UNSPECIFIED),
+        hvac_state=enum_or(HVACState, s.hvac_state, HVACState.UNSPECIFIED),
+        ambient_temperature_c=s.ambient_temperature_c,
+        ambient_humidity_percent=s.ambient_humidity_percent,
+        fan_speed_rpm=s.fan_speed_rpm,
+        fan_speed_setpoint_rpm=s.fan_speed_setpoint_rpm,
+        presence_detection_level=s.presence_detection_level,
+        temperature_setpoint_c=s.temperature_setpoint_c,
+        light_brightness_percent=s.light_brightness_percent,
+        inlet_temperature_c=s.inlet_temperature_c,
+        outlet_temperature_c=s.outlet_temperature_c,
+        calculated_ambient_temperature_c=s.calculated_ambient_temperature_c,
+        louver_angle_up_down_degrees=s.louver_angle_up_down_degrees,
+        test_mode=enum_or(
+            IndoorUnitTestMode, getattr(s, "test_mode", 0), IndoorUnitTestMode.UNSPECIFIED
+        ),
+        updated_at=timestamp_or_none(getattr(s, "updated_ts", None)),
+    )
 
-    climate = None
-    cs = present_submsg(proto, "climate_state")
-    if cs is not None:
-        cs = cast("Any", cs)
-        climate = IndoorUnitClimate(
-            is_valid=bool(cs.is_valid),
-            inlet_dew_point_c=cs.inlet_dew_point_c,
-            calculated_ambient_temperature_c=cs.calculated_ambient_temperature_c,
-            updated_at=timestamp_or_none(getattr(cs, "updated_ts", None)),
-        )
 
-    test_state = None
-    ts = present_submsg(proto, "test_state")
-    if ts is not None:
-        ts = cast("Any", ts)
-        test_state = IndoorUnitTestState(
-            test_mode=enum_or(IndoorUnitTestMode, ts.test_mode, IndoorUnitTestMode.UNSPECIFIED),
-            test_coordination=enum_or(
-                IndoorUnitTestCoordination,
-                ts.test_coordination,
-                IndoorUnitTestCoordination.UNSPECIFIED,
-            ),
-            test_phase=enum_or(
-                IndoorUnitTestPhase, ts.test_phase, IndoorUnitTestPhase.UNSPECIFIED
-            ),
-            updated_at=timestamp_or_none(getattr(ts, "updated_ts", None)),
-            test_mode_changed_at=timestamp_or_none(getattr(ts, "test_mode_changed_ts", None)),
-        )
+def _hardware(hw_map: dict[str, object] | None, hardware_id: str) -> dict[str, Any]:
+    """The fields that come from the unit's hardware record; empty without one."""
+    hw: Any = lookup_hardware(hw_map, hardware_id) if hw_map else None
+    if hw is None:
+        return {}
+    a = hw.attributes
+    return {
+        "model_sku": a.model_sku or None,
+        "serial_number": a.serial_number or None,
+        "firmware_version": a.firmware_version or None,
+        "unit_serial_number": getattr(a, "indoor_unit_serial_number", "") or None,
+        "smart_module_serial_number": getattr(a, "quilt_smart_module_serial_number", "") or None,
+        "manufactured_at": timestamp_or_none(getattr(a, "production_ts", None)),
+    }
 
-    rel = cast("Any", present_submsg(proto, "relationships"))
-    p = cast("Any", proto)
 
-    model_sku: str | None = None
-    serial_number: str | None = None
-    firmware_version: str | None = None
-    hardware: dict[str, Any] = {}
-    if hw_map and rel is not None:
-        hw = lookup_hardware(hw_map, rel.hardware_id)
-        if hw is not None:
-            a = cast("Any", hw).attributes
-            model_sku = a.model_sku or None
-            serial_number = a.serial_number or None
-            firmware_version = a.firmware_version or None
-            hardware = {
-                "unit_serial_number": getattr(a, "indoor_unit_serial_number", "") or None,
-                "smart_module_serial_number": getattr(a, "quilt_smart_module_serial_number", "")
-                or None,
-                "manufactured_at": timestamp_or_none(getattr(a, "production_ts", None)),
-            }
+def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> IndoorUnit:
+    """Internal: convert a proto IndoorUnit to our model.
 
+    Sub-messages absent from a sparse stream diff parse to ``None`` (for
+    optional model fields) or to placeholder values named in ``missing_blocks``,
+    so ``SystemSnapshot.apply_indoor_unit`` keeps the existing data.  Presence is
+    detected with ``HasField`` — proto3 truthiness cannot detect absent sub-messages.
+    """
+    p: Any = proto
+    rel: Any = present_submsg(proto, "relationships")
     return IndoorUnit(
         id=p.header.object_id,
         system_id=p.header.system_id,
@@ -761,28 +753,25 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
         outdoor_unit_id=(rel.outdoor_unit_id or None) if rel is not None else None,
         hardware_id=rel.hardware_id if rel is not None else "",
         qsm_id=(rel.quilt_smart_module_id or None) if rel is not None else None,
-        settings=settings,
-        controls=controls,
-        state=state,
-        hvac_inputs=hvac_inputs,
-        conditions=conditions,
-        performance_data=perf_data,
-        performance_metrics=perf_metrics,
-        presence=presence_state,
-        occupancy=occupancy_state,
+        settings=_settings(p),
+        controls=_controls(p),
+        state=_state(p),
+        hvac_inputs=_hvac_inputs(p),
+        conditions=_conditions(p),
+        performance_data=_performance_data(p),
+        performance_metrics=_performance_metrics(p),
+        presence=_presence(p),
+        occupancy=_occupancy(p),
         firmware_update_info_id=(
             (rel.firmware_update_info_id or None) if rel is not None else None
         ),
-        commands=commands,
-        model_sku=model_sku,
-        serial_number=serial_number,
-        firmware_version=firmware_version,
-        climate=climate,
-        test_state=test_state,
+        commands=_commands(p),
+        climate=_climate_state(p),
+        test_state=_test_state(p),
         created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
         controls_written_at=written_at(p, "controls"),
         settings_written_at=written_at(p, "settings"),
         controls_updated_at=controls_updated_at(p),
         missing_blocks=missing_blocks(p, "settings", "controls", "state", "relationships"),
-        **hardware,
+        **_hardware(hw_map, rel.hardware_id if rel is not None else ""),
     )
