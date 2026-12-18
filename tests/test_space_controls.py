@@ -143,3 +143,18 @@ async def test_impossible_setpoints_are_refused(which: str, bad: float) -> None:
     heat, cool = (bad, None) if which == "heat_setpoint_c" else (None, bad)
     with pytest.raises(ValueError, match="must be between 8 and 40"):
         build_temperatures([], heat, cool)
+
+
+def test_auto_gap_cannot_push_cooling_out_of_range() -> None:
+    controls = _controls(HVACMode.AUTO, 20.0, 24.0)
+    planned = plan_space_controls(controls, heat_setpoint_c=37.5, cool_setpoint_c=38.0)
+    assert planned.cooling_temperature_setpoint_c == 40.0
+    with pytest.raises(ValueError, match=r"at most 37\.5"):
+        plan_space_controls(controls, heat_setpoint_c=40.0, cool_setpoint_c=40.0)
+    # Only Auto has the gap.
+    assert (
+        plan_space_controls(
+            controls, mode=HVACMode.HEAT, heat_setpoint_c=40.0
+        ).heating_temperature_setpoint_c
+        == 40.0
+    )

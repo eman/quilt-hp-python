@@ -363,7 +363,7 @@ Updates a space's HVAC mode and/or temperature setpoints.
 
 **Returns:** Updated `Space` from the server response.
 
-**Raises:** `QuiltError` if the space is not found or the RPC fails. `ValueError` if a setpoint is outside 8–40 °C or given for `DRY`, which has none.
+**Raises:** `QuiltError` if the space is not found or the RPC fails. `ValueError` if a setpoint is outside 8–40 °C (in Auto, heating above 37.5 °C, since cooling must be 2.5 °C higher) or given for `DRY`, which has none.
 
 ---
 
