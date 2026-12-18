@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Fixed
+- **A mode change with `set_space()` no longer leaves the room on a preset with another mode.**
+  The Quilt app and the Dial show the mode of the comfort preset a room is linked to, so a room
+  switched from Heat to Cool stayed on its Heat preset, and a room turned on from Off in 0.7.2 and
+  earlier stayed on its Off preset, showing Off and impossible to turn off from the app or the
+  Dial (homeassistant-quilt-hp#35). A room whose preset has another mode is now linked to its
+  Active preset if that has the new mode, or else to no preset (verified live). Turning on from
+  Off no longer links Active when its mode differs. Presets are not changed; `apply_mode()` still
+  writes the mode into the preset, as the app does. A mode change now fetches the snapshot to find
+  the room's presets; a space given by ID reuses the snapshot that resolves it.
+  `HomeDatastoreService.update_space()` takes the room's presets as `presets=`.
+
 ## [0.7.3] - 2026-12-17
 
 Reliability fixes for writes, stream updates and sign-in, checked against a live system; comfort

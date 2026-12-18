@@ -108,13 +108,21 @@ async def test_turning_on_from_standby_uses_active_preset(mode: HVACMode, target
     c = sent[-1].controls
     assert (c.heating_temperature_setpoint_c, c.cooling_temperature_setpoint_c) == (18.0, 24.0)
     assert c.temperature_setpoint_c == target
-    assert c.comfort_setting_id_string == "cs-active"
+    # Linked to Active only when it has the new mode (it is a Heat preset here).
+    assert c.comfort_setting_id_string == ("cs-active" if mode == HVACMode.HEAT else "")
 
 
-async def test_turning_on_from_standby_without_preset_uses_defaults() -> None:
+@pytest.mark.parametrize("presets", [None, []])
+async def test_turning_on_from_standby_without_preset_uses_defaults(
+    presets: list[ComfortSetting] | None,
+) -> None:
     service, sent = _service()
-    await service.update_space(Space.from_proto(_space_proto()), mode=HVACMode.HEAT)
+    await service.update_space(
+        Space.from_proto(_space_proto()), mode=HVACMode.HEAT, presets=presets
+    )
     c = sent[-1].controls
+    # Off its Off preset even with no presets to choose from, or it would show Off.
+    assert c.comfort_setting_id_string == ""
     assert c.heating_temperature_setpoint_c == DEFAULT_HEAT_SETPOINT_C
     assert c.cooling_temperature_setpoint_c == DEFAULT_COOL_SETPOINT_C
     assert c.temperature_setpoint_c == DEFAULT_HEAT_SETPOINT_C
@@ -153,6 +161,87 @@ async def test_client_set_space_without_active_preset_uses_defaults() -> None:
     client, (sent, _) = _client(_system(_space_proto(), with_active=False))
     await client.set_space("s1", mode=HVACMode.COOL)
     assert sent[-1].controls.temperature_setpoint_c == DEFAULT_COOL_SETPOINT_C
+
+
+# ─── The room's preset follows its mode (issue #51) ──────────────────────────
+
+
+def _presets(active_mode: int = hds.HVAC_MODE_HEAT) -> list[ComfortSetting]:
+    return [
+        ComfortSetting.from_proto(p)
+        for p in (
+            _preset_proto("cs-off", hds.COMFORT_SETTING_TYPE_STANDBY, 8.0, 40.0, 1),
+            _preset_proto("cs-active", hds.COMFORT_SETTING_TYPE_ACTIVE, 21.0, 23.0, active_mode),
+            _preset_proto(
+                "cs-away", hds.COMFORT_SETTING_TYPE_AWAY, 16.0, 24.0, hds.HVAC_MODE_AUTO
+            ),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("linked", "mode", "active_mode", "expected"),
+    [
+        # Heat -> Cool on a Heat preset: the room leaves it rather than cool "on Heat".
+        ("cs-active", HVACMode.COOL, hds.HVAC_MODE_HEAT, ""),
+        # The linked preset already has the mode: kept.
+        ("cs-active", HVACMode.HEAT, hds.HVAC_MODE_HEAT, "cs-active"),
+        ("cs-away", HVACMode.AUTO, hds.HVAC_MODE_HEAT, "cs-away"),
+        # Off a preset with another mode: to Active when Active has the mode.
+        ("cs-away", HVACMode.HEAT, hds.HVAC_MODE_HEAT, "cs-active"),
+        ("", HVACMode.HEAT, hds.HVAC_MODE_HEAT, "cs-active"),
+        ("", HVACMode.COOL, hds.HVAC_MODE_HEAT, ""),
+        # A preset the room's list doesn't hold is left alone.
+        ("cs-mine", HVACMode.COOL, hds.HVAC_MODE_HEAT, "cs-mine"),
+    ],
+)
+async def test_mode_change_keeps_room_on_preset_with_that_mode(
+    linked: str, mode: HVACMode, active_mode: int, expected: str
+) -> None:
+    service, sent = _service()
+    space = Space.from_proto(_space_proto(hds.HVAC_MODE_HEAT, 20.0, 24.0, linked))
+    await service.update_space(space, mode=mode, presets=_presets(active_mode))
+    c = sent[-1].controls
+    assert c.comfort_setting_id_string == expected
+    assert (c.heating_temperature_setpoint_c, c.cooling_temperature_setpoint_c) == (20.0, 24.0)
+
+
+@pytest.mark.parametrize(
+    ("mode", "active_mode", "expected"),
+    [
+        (HVACMode.HEAT, hds.HVAC_MODE_HEAT, "cs-active"),
+        # Active is a Fan preset: Heat must not show as Fan (or Off).
+        (HVACMode.HEAT, hds.HVAC_MODE_FAN, ""),
+        (HVACMode.COOL, hds.HVAC_MODE_COOL, "cs-active"),
+    ],
+)
+async def test_turning_on_from_off_preset_follows_mode(
+    mode: HVACMode, active_mode: int, expected: str
+) -> None:
+    """The reported case: a room turned off in the app is on its Off preset."""
+    service, sent = _service()
+    await service.update_space(
+        Space.from_proto(_space_proto()), mode=mode, presets=_presets(active_mode)
+    )
+    c = sent[-1].controls
+    assert c.comfort_setting_id_string == expected
+    assert (c.heating_temperature_setpoint_c, c.cooling_temperature_setpoint_c) == (21.0, 23.0)
+
+
+async def test_setpoint_only_change_keeps_preset() -> None:
+    service, sent = _service()
+    space = Space.from_proto(_space_proto(hds.HVAC_MODE_COOL, 20.0, 24.0, "cs-active"))
+    await service.update_space(space, cool_setpoint_c=23.0, presets=_presets())
+    assert sent[-1].controls.comfort_setting_id_string == "cs-active"
+
+
+async def test_client_set_space_mode_change_on_running_room_checks_presets() -> None:
+    """A room that is already on is looked up too, so Heat -> Cool leaves the Heat preset."""
+    space = _space_proto(hds.HVAC_MODE_HEAT, 20.0, 24.0, "cs-active")
+    client, (sent, fetches) = _client(_system(space))
+    await client.set_space(Space.from_proto(space), mode=HVACMode.COOL)
+    assert fetches
+    assert sent[-1].controls.comfort_setting_id_string == ""
 
 
 # ─── Standby, presets and DRY ────────────────────────────────────────────────

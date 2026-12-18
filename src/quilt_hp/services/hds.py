@@ -20,7 +20,7 @@ from quilt_hp.const import DEFAULT_COOL_SETPOINT_C, DEFAULT_HEAT_SETPOINT_C
 from quilt_hp.exceptions import QuiltError, QuiltNotFoundError
 from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.controller import Controller
-from quilt_hp.models.enums import FanSpeed, HVACMode, LouverMode
+from quilt_hp.models.enums import ComfortSettingType, FanSpeed, HVACMode, LouverMode
 from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.outdoor_unit import OutdoorUnit
 from quilt_hp.models.qsm import QuiltSmartModule
@@ -289,6 +289,7 @@ class HomeDatastoreService:
         heat_setpoint_c: float | None = None,
         cool_setpoint_c: float | None = None,
         active_preset: ComfortSetting | None = None,
+        presets: Sequence[ComfortSetting] | None = None,
     ) -> Space:
         """Update a space's HVAC mode and/or setpoints.
 
@@ -310,8 +311,18 @@ class HomeDatastoreService:
             cooling target, so when a room with those placeholders is switched to
             another mode, setpoints not given come from ``active_preset`` (the
             room's Active comfort setting), or else ``DEFAULT_HEAT_SETPOINT_C`` /
-            ``DEFAULT_COOL_SETPOINT_C``. The room is then linked to
-            ``active_preset``, as it is when turned on in the app.
+            ``DEFAULT_COOL_SETPOINT_C``.
+
+        The room's preset follows its mode:
+        The app and the Dial show the comfort preset a room is linked to, not the
+            room's own mode. So when ``mode`` turns the room on (anything but STANDBY)
+            and the linked preset has a different mode, the room is linked to its
+            Active preset if that has the new mode, or else to no preset. A room left
+            heating on its Off preset showed as Off and could not be turned off from
+            the app or the Dial. ``presets`` (the room's comfort settings) or
+            ``active_preset`` tells which preset is which; a room that is on and linked
+            to a preset neither lists keeps it. No preset is changed; ``QuiltClient.apply_mode``
+            writes the mode into the preset instead, as the app does.
 
         Raises:
             ValueError: if a setpoint is given for DRY mode, which has none.
@@ -326,13 +337,28 @@ class HomeDatastoreService:
         heat = c.heating_setpoint_c
         cool = c.cooling_setpoint_c
         cs_id = c.comfort_setting_id
+        known = list(presets) if presets is not None else []
+        if active_preset is None:
+            active_preset = next(
+                (cs for cs in known if cs.type == ComfortSettingType.ACTIVE), None
+            )
+        elif all(cs.id != active_preset.id for cs in known):
+            known.append(active_preset)
         if mode_enum != HVACMode.STANDBY and c.has_standby_sentinel_setpoints:
             heat, cool = DEFAULT_HEAT_SETPOINT_C, DEFAULT_COOL_SETPOINT_C
-            if active_preset is not None:
-                if not active_preset.has_placeholder_setpoints:
-                    heat = active_preset.heating_setpoint_c
-                    cool = active_preset.cooling_setpoint_c
+            if active_preset is not None and not active_preset.has_placeholder_setpoints:
+                heat = active_preset.heating_setpoint_c
+                cool = active_preset.cooling_setpoint_c
+        if mode is not None and mode != HVACMode.STANDBY:
+            linked = next((cs for cs in known if cs.id == cs_id), None)
+            # A room holding the Standby placeholders is on an off preset, known or not.
+            unknown = linked is None and cs_id and not c.has_standby_sentinel_setpoints
+            if unknown or (linked is not None and linked.hvac_mode == mode):
+                pass  # a preset not listed, or one that already has this mode
+            elif active_preset is not None and active_preset.hvac_mode == mode:
                 cs_id = active_preset.id
+            else:
+                cs_id = ""
         if heat_setpoint_c is not None:
             heat = heat_setpoint_c
         if cool_setpoint_c is not None:
