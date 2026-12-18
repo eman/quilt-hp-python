@@ -356,6 +356,8 @@ Updates a space's HVAC mode and/or temperature setpoints.
 
 **Behavioural notes:**
 - `mode=STANDBY` clears `comfort_setting_id`; the room stays off regardless of occupancy.
+- Any other `mode` keeps the room on a comfort preset with that mode, because the Quilt app and the Dial show the linked preset's mode, not the room's. A room whose preset has another mode is linked to its Active preset if that has the new mode, or else to no preset. Presets are not changed. A mode change fetches the snapshot to find the room's presets, even for a `Space` object.
+- To change the mode as the app does, writing it into the room's preset too, use `apply_mode()`.
 - `mode=AUTO` with a gap of less than 2.5°C: cooling setpoint is raised to `heat + 2.5` automatically.
 
 **Returns:** Updated `Space` from the server response.

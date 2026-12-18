@@ -229,13 +229,16 @@ async def test_snapshot_explicit_system_id_bypasses_cache() -> None:
 
 @pytest.mark.asyncio
 async def test_set_space_with_object_no_snapshot_fetch() -> None:
-    """Passing a Space object directly skips snapshot fetch."""
+    """Passing a Space object directly skips snapshot fetch for a setpoint change.
+
+    A mode change fetches it to find the room's presets (see test_space_write_fixes).
+    """
     client, mock_hds = _make_client()
     space = _make_space()
     updated_space = _make_space()
     mock_hds.update_space = AsyncMock(return_value=updated_space)
 
-    result = await client.set_space(space, mode=HVACMode.COOL)
+    result = await client.set_space(space, cool_setpoint_c=24.0)
 
     # No snapshot fetch needed
     assert mock_hds.get_system.call_count == 0

@@ -27,6 +27,8 @@ updated = await client.set_space("room-uuid-here", mode=HVACMode.HEAT)
 
 Available modes: `HVACMode.STANDBY`, `COOL`, `HEAT`, `AUTO`, `FAN`.
 
+The Quilt app and the Dial show the mode of the comfort preset a room is linked to, not the room's own mode. So `set_space()` keeps the room on a preset with the new mode: its Active preset if that has the mode, or else no preset. It doesn't change any preset. To change the mode the way the app does, which also writes the mode into the room's preset, use `client.apply_mode(mode, rooms=[room])`.
+
 ---
 
 ## Set heating and cooling setpoints
