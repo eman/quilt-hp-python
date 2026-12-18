@@ -201,6 +201,13 @@ async def test_malformed_token_entry_can_be_replaced_by_logging_in(entry: dict[s
     assert await store.load("other@example.com") == good
 
 
+async def test_expired_entry_keeps_its_refresh_token() -> None:
+    store = FileStore()
+    for tokens in (CachedTokens("id", "ref", 0), CachedTokens("id", "", 0.0)):
+        await store.save(EMAIL, tokens)
+        assert await store.load(EMAIL) == tokens
+
+
 async def test_token_file_that_is_not_utf8_is_moved_aside() -> None:
     store = FileStore()
     path = store._token_path()
