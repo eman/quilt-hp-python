@@ -16,9 +16,10 @@ pytest.importorskip("textual")
 pytest.importorskip("pytest_textual_snapshot")
 
 import time_machine
-from textual.widgets import DataTable, TabbedContent
+from textual.widgets import DataTable, Input, TabbedContent
 
 from quilt_hp.cli.tui import DevicesScreen, HomeScreen, RoomScreen
+from quilt_hp.cli.tui.dialogs import RoomSettingsScreen
 from tests.tui_harness import FROZEN_NOW, make_app
 
 if TYPE_CHECKING:
@@ -88,6 +89,9 @@ def _scenario(screen: str) -> Callable[[Pilot[Any]], Awaitable[None]]:
         elif screen == "room-settings":
             await _open_room(pilot)
             await pilot.press("s")
+            await _wait_for(pilot, lambda: isinstance(app.screen, RoomSettingsScreen))
+            for field in app.screen.query(Input):
+                field.cursor_blink = False  # a slow run would capture the cursor blinked off
         elif screen == "room-climate-raw":
             await _open_room(pilot)
             await pilot.press("2", "r")
