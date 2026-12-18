@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-18
+
+A mode change with `set_space()` keeps the room on a comfort preset with that mode, so the Quilt
+app and the Dial show the mode the room is in.
+
 ### Fixed
 - **A mode change with `set_space()` no longer leaves the room on a preset with another mode.**
   The Quilt app and the Dial show the mode of the comfort preset a room is linked to, so a room
