@@ -21,7 +21,8 @@
   The new `IndoorUnitConditions.faults` has just the problems; `active` still has every condition.
 - **Impossible setpoints raise `ValueError`.** `set_space()`, `update_comfort_setting()` and
   `apply_temperatures()` sent NaN, infinity or any other number; they now accept 8–40 °C.
-  `quilt set --heat nan` reported success.
+  `quilt set --heat nan` reported success. In Auto, heating above 37.5 °C is refused too, since
+  cooling is kept 2.5 °C above it.
 - **CLI and TUI:** a mistyped `--home` or `--email` is no longer saved and used by later commands.
   They are remembered once they have worked, and `quilt login --home` reports an unknown home.
 - **Changing a partial object no longer erases settings.** An object taken straight from a stream
