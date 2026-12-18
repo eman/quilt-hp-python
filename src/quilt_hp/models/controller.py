@@ -138,8 +138,9 @@ class Controller:
     state_empty: bool = False
     """The server sent a ``state`` with nothing in it: the Dial is offline and has no readings."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
-    """Which of ``settings``, ``controls``, ``state`` and ``relationships`` the server's message left out, as a partial stream
-    update does. The fields they hold are then placeholders, not values."""
+    """The blocks the server's message left out, as a partial stream update does, of:
+    ``settings``, ``controls``, ``state``, ``relationships``, ``hosted_wifi_state``, ``local_comms_health``.
+    The fields they hold are then placeholders, not values."""
 
     @property
     def ambient_temperature_c(self) -> float | None:
@@ -309,7 +310,15 @@ class Controller:
             ),
             local_comms_last_session_change=local_comms_last_session_change(lc),
             local_comms_updated_at=timestamp_or_none(getattr(lc, "updated_ts", None)),
-            missing_blocks=missing_blocks(proto, "settings", "controls", "state", "relationships"),
+            missing_blocks=missing_blocks(
+                proto,
+                "settings",
+                "controls",
+                "state",
+                "relationships",
+                "hosted_wifi_state",
+                "local_comms_health",
+            ),
             **_display_fields(st),
         )
 

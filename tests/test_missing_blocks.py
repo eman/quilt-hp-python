@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import fields
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -16,7 +17,12 @@ from quilt_hp.models.outdoor_unit import OutdoorUnit
 from quilt_hp.models.qsm import QuiltSmartModule
 from quilt_hp.models.sensor import ControllerRemoteSensor, RemoteSensor
 from quilt_hp.models.space import Space
-from quilt_hp.models.system import _BLOCK_FIELDS, _SNAPSHOT_LISTS, SystemSnapshot
+from quilt_hp.models.system import (
+    _BLOCK_FIELDS,
+    _KEPT_IF_NONE,
+    _SNAPSHOT_LISTS,
+    SystemSnapshot,
+)
 from quilt_hp.services.hds import HomeDatastoreService
 from quilt_hp.services.streaming import _APPLY_METHODS
 
@@ -50,6 +56,28 @@ def test_every_tracked_block_is_named_when_absent_and_merged(kind: str) -> None:
             setattr(snap, _SNAPSHOT_LISTS[kind], [model.from_proto(first)])
             merged = getattr(snap, _APPLY_METHODS[kind])(model.from_proto(second))
             assert merged.missing_blocks == set(blocks) - {block}
+
+
+def test_merge_tables_cover_the_same_models_and_real_fields() -> None:
+    assert _BLOCK_FIELDS.keys() == _KEPT_IF_NONE.keys() == {_SNAPSHOT_LISTS[k] for k in MODELS}
+    for kind, (model, _) in MODELS.items():
+        attr = _SNAPSHOT_LISTS[kind]
+        listed = {*_KEPT_IF_NONE[attr]}.union(*_BLOCK_FIELDS[attr].values())
+        assert listed <= {f.name for f in fields(model)}, kind
+
+
+def test_dial_wifi_is_kept_when_not_sent_and_cleared_when_sent_empty() -> None:
+    snap = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
+    dial = hds.Controller(header=HEADER)
+    dial.hosted_wifi_state.ssid = "Home"
+    dial.hosted_wifi_state.updated_ts.seconds = 1_700_000_000
+    snap.apply_controller(Controller.from_proto(dial))
+    merged = snap.apply_controller(Controller.from_proto(hds.Controller(header=HEADER)))
+    assert merged.wifi_ssid == "Home" and merged.hosted_wifi is not None
+    empty = hds.Controller(header=HEADER)
+    empty.hosted_wifi_state.SetInParent()
+    merged = snap.apply_controller(Controller.from_proto(empty))
+    assert (merged.wifi_ssid, merged.hosted_wifi, merged.wifi_last_seen) == (None, None, None)
 
 
 def _room() -> hds.Space:

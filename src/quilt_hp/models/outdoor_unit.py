@@ -55,8 +55,9 @@ class OutdoorUnit:
     state_updated_at: datetime | None = None
     """When ``hvac_state`` was reported."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
-    """Which of ``state`` and ``relationships`` the server's message left out, as a partial stream
-    update does. The fields they hold are then placeholders, not values."""
+    """The blocks the server's message left out, as a partial stream update does, of:
+    ``state``, ``relationships``.
+    The fields they hold are then placeholders, not values."""
 
     @classmethod
     def from_proto(cls, proto: object, hw_map: dict[str, object] | None = None) -> OutdoorUnit:

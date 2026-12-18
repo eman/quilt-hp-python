@@ -53,7 +53,7 @@
 
 - `SystemSnapshot.apply_*` keeps an existing block only when the update left it out
   (`missing_blocks`), instead of guessing from empty values. A block that was sent is taken as it
-  is, so a value that was cleared is now cleared in the snapshot too.
+  is, so a value that was cleared is now cleared in the snapshot too, also for a Dial's Wi-Fi.
 - `QuiltSmartModule.controls_absent` is now a read-only property.
 
 ## [0.7.4] - 2026-12-18

@@ -1926,6 +1926,7 @@ def test_apply_qsm_preserves_local_comms_health_on_sparse_diff() -> None:
 
     # Simulate a sparse diff — local_comms_status absent, decodes as UNSPECIFIED
     diff = _make_minimal_qsm("qsm-1", LocalCommsHealthStatus.UNSPECIFIED)
+    diff.missing_blocks = frozenset({"local_comms_health"})
     result = snap.apply_qsm(diff)
 
     assert result.local_comms_health == LocalCommsHealthStatus.HEALTHY
@@ -1950,6 +1951,7 @@ def test_apply_controller_preserves_local_comms_health_on_sparse_diff() -> None:
 
     # Simulate a sparse diff — local_comms_status absent, decodes as UNSPECIFIED
     diff = _make_minimal_controller("ctrl-1", LocalCommsHealthStatus.UNSPECIFIED)
+    diff.missing_blocks = frozenset({"local_comms_health"})
     result = snap.apply_controller(diff)
 
     assert result.local_comms_health == LocalCommsHealthStatus.DEGRADED

@@ -243,7 +243,7 @@ evaluated the space (the home's root space, or a room whose radar isn't reportin
 `missing_blocks` names the sub-messages the server's message left out: `settings`, `controls`,
 `state` or `relationships`. An object from a stream callback usually lacks some, and the fields they
 hold are then placeholders; one merged by `apply_space()` has them filled in. The other device and
-sensor models have it too.
+sensor models have it too; a Dial's also covers `hosted_wifi_state` and `local_comms_health`.
 
 #### `SpaceOccupancy`
 
