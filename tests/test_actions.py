@@ -146,7 +146,7 @@ async def test_client_targets_follow_the_app_and_refresh_the_cache() -> None:
 
     snap = load_snapshot()
     client = QuiltClient("user@example.com")
-    client._system_id = "sys-1"
+    client._system_id = snap.rooms[0].system_id
     client.get_snapshot = AsyncMock(return_value=snap)  # type: ignore[method-assign]
     service = MagicMock(
         submit=AsyncMock(
@@ -238,4 +238,14 @@ async def test_actions_go_to_the_home_their_targets_belong_to() -> None:
         await client.apply_mode(ClimateMode.OFF, rooms=[family, away])
     with pytest.raises(ValueError, match="one home"):
         await client.apply_mode(ClimateMode.OFF, rooms=[away], system_id=family.system_id)
+    # A plain ID is in the default home, unless system_id says otherwise.
+    client.get_system_id = AsyncMock(return_value=family.system_id)  # type: ignore[method-assign]
+    with pytest.raises(ValueError, match="one home"):
+        await client.apply_mode(ClimateMode.OFF, rooms=[away, "room-id"])
+    with pytest.raises(ValueError, match="one home"):
+        await client.apply_light(on=False, rooms=[away], indoor_units=["unit-id"])
     assert submit.await_count == sent
+    await client.apply_mode(ClimateMode.OFF, rooms=[away, "room-id"], system_id="other")
+    assert submit.await_args.args[0] == "other"
+    await client.apply_mode(ClimateMode.OFF, rooms=[family, "room-id"])
+    assert submit.await_args.args[0] == family.system_id
