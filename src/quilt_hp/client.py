@@ -1006,8 +1006,9 @@ class QuiltClient:
         room_ids = [r if isinstance(r, str) else r.id for r in rooms]
         unit_ids = [u if isinstance(u, str) else u.id for u in indoor_units]
         if whole_house or (per_unit and room_ids):
-            # None for the client's own home, so its cached snapshot is used.
-            is_default = home is None or home == await self._resolve_system_id()
+            # None for the client's own home, so its cached snapshot is used. The default isn't
+            # looked up for this: it may not resolve, and another home doesn't need it.
+            is_default = home is None or home == self._system_id
             snap = await self.get_snapshot(None if is_default else home)
             if per_unit:
                 wanted = set(room_ids)

@@ -197,6 +197,7 @@ async def test_client_targets_follow_the_app_and_refresh_the_cache() -> None:
 async def test_actions_go_to_the_home_their_targets_belong_to() -> None:
     from dataclasses import replace
 
+    from quilt_hp.exceptions import QuiltNotFoundError
     from tests.tui_harness import load_snapshot
 
     snap = load_snapshot()
@@ -223,6 +224,14 @@ async def test_actions_go_to_the_home_their_targets_belong_to() -> None:
     await client.apply_fan_speed(FanSpeed.LOW, rooms=[family])
     assert submit.await_args.args[0] == family.system_id
     client.get_snapshot.assert_awaited_with(None)
+
+    # Another home is reached even if the client's default one can't be found.
+    client._system_id = None
+    client.get_system_id = AsyncMock(side_effect=QuiltNotFoundError("no such home"))  # type: ignore[method-assign]
+    await client.apply_fan_speed(FanSpeed.LOW, rooms=[away])
+    await client.apply_mode(ClimateMode.OFF, whole_house=True, system_id="other")
+    assert submit.await_args.args[0] == "other"
+    client.get_snapshot.assert_awaited_with("other")
 
     sent = submit.await_count
     with pytest.raises(ValueError, match="one home"):
