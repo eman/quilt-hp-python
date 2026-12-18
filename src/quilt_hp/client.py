@@ -1019,9 +1019,13 @@ class QuiltClient:
     ) -> ActionOutcome:
         rooms, indoor_units = list(rooms), list(indoor_units)
         # An action goes to one home: the one given, else the one its objects belong to.
-        homes = {x.system_id for x in (*rooms, *indoor_units) if not isinstance(x, str)} - {""}
+        # An ID doesn't say which home it is in: without a system_id, it is the default one.
+        homes = {"" if isinstance(x, str) else x.system_id for x in (*rooms, *indoor_units)}
         if system_id is not None:
             homes.add(system_id)
+        elif "" in homes:
+            homes.add(await self._resolve_system_id())
+        homes.discard("")
         if len(homes) > 1:
             raise ValueError("An action applies to one home; these targets are in several.")
         home = next(iter(homes), None)
