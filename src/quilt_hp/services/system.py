@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 from quilt_hp._proto import quilt_services_pb2 as svc
 from quilt_hp._proto import quilt_services_pb2_grpc as svc_grpc
+from quilt_hp.models._helpers import enum_or
 from quilt_hp.models.energy import EnergyBucket, SpaceEnergyMetrics
 from quilt_hp.models.enums import MetricBucketStatus
 from quilt_hp.models.system import SystemInfo
@@ -26,13 +27,6 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from datetime import datetime as _datetime
-
-
-def _safe_bucket_status(value: int) -> MetricBucketStatus:
-    try:
-        return MetricBucketStatus(value)
-    except ValueError:
-        return MetricBucketStatus.UNSPECIFIED
 
 
 class _SystemInformationServiceStub(Protocol):
@@ -98,7 +92,7 @@ class SystemInformationService:
                 EnergyBucket(
                     start_time=b.start_time.ToDatetime(tzinfo=datetime.UTC),
                     energy_kwh=b.energy_kwh,
-                    status=_safe_bucket_status(b.status),
+                    status=enum_or(MetricBucketStatus, b.status, MetricBucketStatus.UNSPECIFIED),
                 )
                 for b in sm.energy_buckets
             ]

@@ -11,11 +11,10 @@ from rich.text import Text
 from textual import on, work
 from textual.binding import Binding
 from textual.containers import Horizontal
-from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Static
 from textual.widgets.data_table import ColumnKey
 
-from quilt_hp.cli.tui.base import SnapshotHost
+from quilt_hp.cli.tui.base import LiveScreen
 from quilt_hp.cli.tui.controls import next_mode, nudge_setpoint, room_lock, send_space_change
 from quilt_hp.cli.tui.dialogs import ConfirmScreen
 from quilt_hp.cli.tui.format import _fmt_state, _tc
@@ -56,7 +55,7 @@ _ROOM_COLUMNS: tuple[tuple[str, int | None], ...] = (
 )
 
 
-class HomeScreen(Screen[None]):
+class HomeScreen(LiveScreen):
     """The first screen: rooms table, selected-room summary and the attention list."""
 
     DEFAULT_CSS = """
@@ -85,30 +84,10 @@ class HomeScreen(Screen[None]):
     ]
 
     def __init__(self, snapshot: SystemSnapshot, client: QuiltClient) -> None:
-        super().__init__()
-        self._snapshot = snapshot  # fallback when not attached to a QuiltApp
-        self._client = client
+        super().__init__(snapshot, client)
         self._today_kwh: dict[str, float] | None = None
         self._views: list[RoomView] = []
         self._alerts: list[AttentionItem] = []
-
-    # ── Shared state ────────────────────────────────────────────
-
-    @property
-    def snapshot(self) -> SystemSnapshot:
-        with contextlib.suppress(Exception):
-            app = self.app
-            if isinstance(app, SnapshotHost) and app.snapshot is not None:
-                return app.snapshot
-        return self._snapshot
-
-    @property
-    def use_f(self) -> bool:
-        with contextlib.suppress(Exception):
-            app = self.app
-            if isinstance(app, SnapshotHost):
-                return app.use_f
-        return False
 
     # ── Layout ──────────────────────────────────────────────────
 
@@ -248,16 +227,6 @@ class HomeScreen(Screen[None]):
 
     # ── Live updates ────────────────────────────────────────────
 
-    def snapshot_changed(self, _kind: str, _entity: object) -> None:
-        """Called by the app after it merges a stream update into the snapshot."""
-        self.render_all()
-
-    def refresh_units(self) -> None:
-        self.render_all()
-
-    def on_screen_resume(self) -> None:
-        self.render_all()
-
     @work(exclusive=True, group="home-refresh")
     async def _periodic_refresh(self) -> None:
         try:
@@ -266,13 +235,6 @@ class HomeScreen(Screen[None]):
             logger.warning("Home refresh failed: %s", exc)
             return
         self._adopt(snap)
-
-    def _adopt(self, snap: SystemSnapshot) -> None:
-        self._snapshot = snap
-        app = self.app
-        if isinstance(app, SnapshotHost):
-            app.update_snapshot(snap)
-        self.render_all()
 
     @work(exclusive=True, group="home-energy")
     async def _fetch_energy(self) -> None:
@@ -415,8 +377,3 @@ class HomeScreen(Screen[None]):
         self._adopt(snap)
         self._fetch_energy()
         self.notify("Refreshed", timeout=2)
-
-    def action_toggle_units(self) -> None:
-        app = self.app
-        if isinstance(app, SnapshotHost):
-            app.use_f = not app.use_f

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -11,10 +10,9 @@ from rich.text import Text
 from textual import work
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
-from textual.screen import Screen
 from textual.widgets import DataTable, Footer, Header, Static
 
-from quilt_hp.cli.tui.base import SnapshotHost
+from quilt_hp.cli.tui.base import SnapshotScreen
 from quilt_hp.cli.tui.format import hourly_chart
 from quilt_hp.cli.tui.views import EnergySummary, energy_summary, system_tz
 
@@ -37,7 +35,7 @@ _COLUMNS: tuple[tuple[str, int], ...] = (
 )
 
 
-class EnergyScreen(Screen[None]):
+class EnergyScreen(SnapshotScreen):
     """Energy for every room and the house: totals, today by hour, and the last 14 days."""
 
     DEFAULT_CSS = """
@@ -56,20 +54,10 @@ class EnergyScreen(Screen[None]):
     ]
 
     def __init__(self, snapshot: SystemSnapshot, client: QuiltClient) -> None:
-        super().__init__()
-        self._snapshot = snapshot
-        self._client = client
+        super().__init__(snapshot, client)
         self._rooms: dict[str, EnergySummary] = {}
         self._house: EnergySummary | None = None
         self._error: str | None = None
-
-    @property
-    def snapshot(self) -> SystemSnapshot:
-        with contextlib.suppress(Exception):
-            app = self.app
-            if isinstance(app, SnapshotHost) and app.snapshot is not None:
-                return app.snapshot
-        return self._snapshot
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -172,9 +160,6 @@ class EnergyScreen(Screen[None]):
             )
 
     # ── Actions ─────────────────────────────────────────────────
-
-    def action_back(self) -> None:
-        self.app.pop_screen()
 
     def action_refresh(self) -> None:
         self._house = None
