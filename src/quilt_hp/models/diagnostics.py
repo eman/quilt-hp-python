@@ -33,7 +33,8 @@ class IndoorUnitDiagnostics:
     space_name: str
     online: bool
     hvac_state: HVACState
-    #: Names of conditions currently ``ACTIVE`` (i.e. faults). Empty when healthy.
+    #: Names of the ``ACTIVE`` conditions that are faults. Empty when healthy; a condition of
+    #: normal operation, such as ``defrost_cycle``, is only in ``conditions``.
     active_faults: list[str]
     #: Every condition mapped to its state; empty when the IDU sent no conditions.
     conditions: dict[str, ConditionState]
@@ -68,7 +69,7 @@ class IndoorUnitDiagnostics:
             space_name=space_name,
             online=idu.is_online,
             hvac_state=idu.state.hvac_state,
-            active_faults=conditions.active if conditions is not None else [],
+            active_faults=conditions.faults if conditions is not None else [],
             conditions=conditions.states() if conditions is not None else {},
             coil_temperature_c=pd.coil_temperature_c if pd is not None else None,
             gas_pipe_temperature_c=pd.gas_pipe_temperature_c if pd is not None else None,

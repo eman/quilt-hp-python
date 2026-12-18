@@ -43,11 +43,12 @@ def test_switching_account_drops_saved_home(
 
     assert cli_main._resolve(None, None) == ("a@example.com", "A House")
     assert cli_main._resolve("b@example.com", None) == ("b@example.com", None)
-    saved = store.load()
-    assert (saved.email, saved.home) == ("b@example.com", None)
-    # Naming a home with the new account still works and is saved.
+    # Naming a home with the new account works too.
     assert cli_main._resolve("c@example.com", "C Flat") == ("c@example.com", "C Flat")
-    assert store.load().home == "C Flat"
+    # Nothing is saved until it has worked.
+    assert (store.load().email, store.load().home) == ("a@example.com", "A House")
+    store.remember_account("b@example.com", None)
+    assert (store.load().email, store.load().home) == ("b@example.com", None)
 
 
 @pytest.mark.parametrize(("position", "label"), [(0.6, "Down"), (0.2, "Horizontal")])

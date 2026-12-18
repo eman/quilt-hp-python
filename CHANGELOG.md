@@ -12,6 +12,19 @@
   them from its Active preset, or 20 °C / 26 °C without one.
 - **TUI:** changing a setpoint of a room that is off starts from 20 °C / 26 °C, not from the
   placeholders.
+- **Actions reach the home their targets belong to.** `apply_mode()` and the other `apply_*` client
+  methods sent a `Space` or `IndoorUnit` from another home to the client's default one. Targets in
+  several homes now raise `ValueError`.
+- **Normal operation is no longer reported as a fault.** A routine defrost, oil return, coil preheat
+  and similar conditions were listed in `active_faults`, set `has_faults` and showed as a warning in
+  the TUI. They are now only in `conditions`, and `quilt diagnostics` lists them as "also active".
+  The new `IndoorUnitConditions.faults` has just the problems; `active` still has every condition.
+- **Impossible setpoints raise `ValueError`.** `set_space()`, `update_comfort_setting()` and
+  `apply_temperatures()` sent NaN, infinity or any other number; they now accept 8–40 °C.
+  `quilt set --heat nan` reported success. In Auto, heating above 37.5 °C is refused too, since
+  cooling is kept 2.5 °C above it.
+- **CLI and TUI:** a mistyped `--home` or `--email` is no longer saved and used by later commands.
+  They are remembered once they have worked, and `quilt login --home` reports an unknown home.
 
 ## [0.7.4] - 2026-12-18
 

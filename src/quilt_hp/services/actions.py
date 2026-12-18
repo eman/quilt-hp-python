@@ -25,6 +25,7 @@ from quilt_hp.models.enums import (
     LightPreset,
 )
 from quilt_hp.services import grpc_call
+from quilt_hp.services.space_controls import check_setpoint
 
 if TYPE_CHECKING:
     import grpc.aio
@@ -71,6 +72,8 @@ def build_temperatures(
 ) -> act.Action:
     if heat_c is None and cool_c is None:
         raise ValueError("Give a heating setpoint, a cooling setpoint, or both.")
+    check_setpoint("heat_c", heat_c)
+    check_setpoint("cool_c", cool_c)
     temps = act.SetTemperaturesAction(targets=targets)
     if heat_c is not None:
         temps.heat_setpoint_c = heat_c

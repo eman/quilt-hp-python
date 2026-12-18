@@ -27,7 +27,7 @@ from quilt_hp.cli.settings import SettingsStore
 from quilt_hp.cli.store import FileStore
 from quilt_hp.client import QuiltClient
 from quilt_hp.exceptions import QuiltAuthError, QuiltError
-from quilt_hp.models.enums import FanSpeed, HVACMode, OccupancyState
+from quilt_hp.models.enums import ConditionState, FanSpeed, HVACMode, OccupancyState
 from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.schedule import ScheduleEvent
 from quilt_hp.models.system import SystemSnapshot
@@ -153,13 +153,16 @@ async def _client_snapshot(
     email: str, home: str | None
 ) -> AsyncIterator[tuple[QuiltClient, SystemSnapshot]]:
     async with _logged_in_client(email, home) as client:
-        yield client, await client.get_snapshot()
+        snapshot = await client.get_snapshot()
+        _settings.remember_account(email, home)
+        yield client, snapshot
 
 
 def _resolve(email: str | None, home: str | None) -> tuple[str, str | None]:
     """Return (email, home) from args, saved settings, or token cache.
 
-    Saves any newly supplied values back so future invocations can omit them.
+    Nothing is saved here: ``SettingsStore.remember_account`` does that once they have worked,
+    so a mistyped one isn't used by later commands.
     Exits with an error message if email is unavailable.
     """
     settings = _settings.load()
@@ -180,16 +183,6 @@ def _resolve(email: str | None, home: str | None) -> tuple[str, str | None]:
             "It will be saved automatically and is optional on subsequent runs."
         )
         raise typer.Exit(1)
-
-    # Persist newly supplied values.
-    next_email = email if email and email != settings.email else None
-    next_home = home if home and home != settings.home else None
-    if switching and not home and settings.home is not None:
-        settings.email = resolved_email
-        settings.home = None
-        _settings.save(settings)
-    elif next_email is not None or next_home is not None:
-        _settings.update(email=next_email, home=next_home)
 
     return resolved_email, resolved_home
 
@@ -542,17 +535,25 @@ def login(
     home: str | None = typer.Option(None, help="Specific home name to connect to"),
 ) -> None:
     """Authenticate with Quilt."""
+    given_home = home
     email, home = _resolve(email, home)
+
+    async def _remember(client: QuiltClient) -> None:
+        if given_home:
+            await client.get_system_id()  # raises if there is no such home
+        _settings.remember_account(email, home)
 
     async def _login() -> None:
         async with QuiltClient(email, home=home, token_store=_store) as client:
             # Try silent login first (uses cached/refreshed token, no OTP).
             try:
                 await client.login()
-                console.print(f"[green]✓ Already logged in as {escape(email)}[/green]")
-                return
             except QuiltAuthError:
                 pass  # expected — cached tokens absent/expired, proceed to OTP
+            else:
+                console.print(f"[green]✓ Already logged in as {escape(email)}[/green]")
+                await _remember(client)
+                return
 
             # Cached tokens absent/expired — trigger OTP flow and prompt.
             async def _prompt_for_otp(challenge_email: str) -> str:
@@ -565,6 +566,7 @@ def login(
 
             await client.login(otp_callback=_prompt_for_otp)
             console.print("[green]✓ Successfully logged in![/green]")
+            await _remember(client)
 
     _run(_login())
 
@@ -847,6 +849,13 @@ def diagnostics(
                     f"state={d.hvac_state}"
                 )
                 console.print(f"    faults: {faults}")
+                normal = [
+                    n
+                    for n, state in d.conditions.items()
+                    if state == ConditionState.ACTIVE and n not in d.active_faults
+                ]
+                if normal:
+                    _plain(f"    also active: {', '.join(normal)}")
                 _plain(
                     "    refrigerant: "
                     f"coil={_fmt_c(d.coil_temperature_c)} "
@@ -889,6 +898,7 @@ def presets(
     async def _presets() -> None:
         async with _logged_in_client(email, home) as client:
             settings = await client.list_comfort_settings()
+            _settings.remember_account(email, home)
             if not settings:
                 console.print("No comfort settings found.")
                 return

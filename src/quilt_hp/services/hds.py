@@ -29,7 +29,7 @@ from quilt_hp.models.software_update import SoftwareUpdateInfo
 from quilt_hp.models.space import Space
 from quilt_hp.models.system import SystemSnapshot
 from quilt_hp.services import grpc_call
-from quilt_hp.services.space_controls import plan_space_controls
+from quilt_hp.services.space_controls import check_setpoint, plan_space_controls
 
 logger = logging.getLogger(__name__)
 
@@ -325,7 +325,8 @@ class HomeDatastoreService:
             writes the mode into the preset instead, as the app does.
 
         Raises:
-            ValueError: if a setpoint is given for DRY mode, which has none.
+            ValueError: if a setpoint is given for DRY mode, which has none, or is not
+                between 8 and 40 °C.
         """
         controls = plan_space_controls(
             snapshot_space.controls,
@@ -589,7 +590,13 @@ class HomeDatastoreService:
         cool_setpoint_c: float | None = None,
         fan_speed: FanSpeed | None = None,
     ) -> ComfortSetting:
-        """Update a comfort setting preset."""
+        """Update a comfort setting preset.
+
+        Raises:
+            ValueError: if a setpoint is given that is not between 8 and 40 °C.
+        """
+        check_setpoint("heat_setpoint_c", heat_setpoint_c)
+        check_setpoint("cool_setpoint_c", cool_setpoint_c)
         if fan_speed is not None:
             fan_mode_val, fan_pct = fan_speed.to_wire()
         else:

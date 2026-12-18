@@ -203,9 +203,12 @@ class QuiltApp(App[None]):
             snap = await self._client.get_snapshot()
             self._snapshot = snap
 
-            # Auto-save home name to settings so future runs don't need --home
-            if self._client.system_name and not self._settings.home:
-                self._settings = self._settings_store.update(home=self._client.system_name)
+            # Both worked: save them so future runs don't need --email or --home.
+            saved = self._settings_store.load()
+            saved_home = saved.home if saved.email in (None, self._email) else None
+            self._settings = self._settings_store.remember_account(
+                self._email, self._home or saved_home or self._client.system_name
+            )
 
             # Set app title to the home name once resolved
             if self._client.system_name:

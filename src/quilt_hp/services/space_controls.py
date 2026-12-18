@@ -25,6 +25,22 @@ if TYPE_CHECKING:
 AUTO_MIN_GAP_C = 2.5
 
 
+def check_setpoint(name: str, value_c: float | None) -> None:
+    """Refuse a setpoint that can't be a room temperature in °C; None (not given) is fine.
+
+    The limits are the server's own placeholders for "never heat" and "never cool". NaN fails
+    the comparison too.
+
+    Raises:
+        ValueError: if ``value_c`` is outside 8–40 °C or not a number.
+    """
+    if value_c is not None and not STANDBY_HEAT_SENTINEL_C <= value_c <= STANDBY_COOL_SENTINEL_C:
+        raise ValueError(
+            f"{name} must be between {STANDBY_HEAT_SENTINEL_C:g} and "
+            f"{STANDBY_COOL_SENTINEL_C:g} °C, got {value_c!r}"
+        )
+
+
 def real_heating_setpoint(source: SpaceControls | ComfortSetting) -> float | None:
     """The stored heating setpoint, or None when it is a placeholder.
 
@@ -72,8 +88,11 @@ def plan_space_controls(
     See ``HomeDatastoreService.update_space`` for the rules.
 
     Raises:
-        ValueError: if a setpoint is given for DRY mode, which has none.
+        ValueError: if a setpoint is given for DRY mode, which has none, or is out of range,
+            or if AUTO's gap would put the cooling setpoint out of range.
     """
+    check_setpoint("heat_setpoint_c", heat_setpoint_c)
+    check_setpoint("cool_setpoint_c", cool_setpoint_c)
     new_mode = mode if mode is not None else controls.hvac_mode
     if new_mode == HVACMode.DRY and (heat_setpoint_c is not None or cool_setpoint_c is not None):
         raise ValueError("Dry mode has no setpoint; set the mode to heat, cool or auto first.")
@@ -130,6 +149,12 @@ def _setpoints(
         cool = cool_setpoint_c
     if new_mode == HVACMode.AUTO and cool - heat < AUTO_MIN_GAP_C:
         cool = heat + AUTO_MIN_GAP_C
+        if cool > STANDBY_COOL_SENTINEL_C:
+            raise ValueError(
+                f"Auto mode needs a heating setpoint of at most "
+                f"{STANDBY_COOL_SENTINEL_C - AUTO_MIN_GAP_C:g} °C, got {heat!r}: cooling must be "
+                f"{AUTO_MIN_GAP_C:g} °C above it and at most {STANDBY_COOL_SENTINEL_C:g} °C"
+            )
     return heat, cool
 
 

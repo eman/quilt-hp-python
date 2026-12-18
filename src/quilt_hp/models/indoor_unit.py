@@ -237,6 +237,20 @@ class IndoorUnitConditions:
         "compressor_minimum_run_time",
     )
 
+    #: Conditions that are part of running normally, such as defrosting; not faults.
+    NORMAL_OPERATION: ClassVar[frozenset[str]] = frozenset(
+        {
+            "anti_cold_wind",
+            "hvac_mode_switching_delay",
+            "defrost_cycle",
+            "safety_heating",
+            "oil_return",
+            "coil_preheat",
+            "mode_conflict_avoidance",
+            "compressor_minimum_run_time",
+        }
+    )
+
     mode_conflict: int
     anti_cold_wind: int
     abnormal_outdoor_air_temperature: int
@@ -261,8 +275,13 @@ class IndoorUnitConditions:
 
     @property
     def active(self) -> list[str]:
-        """Names of the conditions currently ``ACTIVE`` (i.e. faults)."""
+        """Names of the conditions currently ``ACTIVE``, normal operation included."""
         return [name for name in self.FIELD_NAMES if getattr(self, name) == ConditionState.ACTIVE]
+
+    @property
+    def faults(self) -> list[str]:
+        """Names of the ``ACTIVE`` conditions that are problems, not ``NORMAL_OPERATION``."""
+        return [name for name in self.active if name not in self.NORMAL_OPERATION]
 
     @property
     def any_active(self) -> bool:
