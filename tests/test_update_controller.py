@@ -10,6 +10,7 @@ from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp.client import QuiltClient
 from quilt_hp.models import RemoteSensorControlMode
 from quilt_hp.services.hds import HomeDatastoreService
+from tests.client_harness import connect
 from tests.tui_harness import load_snapshot
 
 
@@ -70,7 +71,7 @@ async def test_client_resolves_an_id_and_refreshes_the_cache() -> None:
     client.get_snapshot = AsyncMock(return_value=snap)  # type: ignore[method-assign]
     service = AsyncMock()
     service.update_controller.return_value = dial
-    client._hds = service
+    connect(client, hds=service)
     client._snapshot_cache = object()  # type: ignore[assignment]
 
     assert await client.set_controller(dial.id, uses_dial_temperature=True) is dial
@@ -108,7 +109,7 @@ async def test_rename_never_blanks_an_unknown_description() -> None:
     )
     hds_service = AsyncMock()
     hds_service.get_controller.return_value = fetched
-    client._hds = hds_service
+    connect(client, hds=hds_service)
     await client.set_controller(partial, name="Hall Dial")
     hds_service.get_controller.assert_awaited_once_with(partial.id)
     assert hds_service.update_controller.await_args.args[0].description == "by the door"

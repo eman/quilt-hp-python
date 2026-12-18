@@ -16,6 +16,7 @@ from quilt_hp.client import QuiltClient
 from quilt_hp.exceptions import QuiltAuthError, QuiltError
 from quilt_hp.services.streaming import NotifierStream
 from quilt_hp.tokens import CachedTokens, TokenRefreshContext, TokenRefreshReason
+from tests.client_harness import connect
 from tests.tui_harness import load_snapshot
 
 EMAIL = "user@example.com"
@@ -24,7 +25,7 @@ EMAIL = "user@example.com"
 async def test_closed_client_does_not_answer_from_the_cache() -> None:
     client = QuiltClient(EMAIL, snapshot_ttl_s=60)
     client._system_id = "sys"
-    client._hds = MagicMock(get_system=AsyncMock(return_value=load_snapshot()))
+    connect(client, hds=MagicMock(get_system=AsyncMock(return_value=load_snapshot())))
     assert await client.get_snapshot() is await client.get_snapshot()
     await client.close()
     with pytest.raises(QuiltError, match="not connected"):

@@ -24,6 +24,7 @@ from quilt_hp.models import (
 from quilt_hp.models.account import PartnerDetails
 from quilt_hp.models.qsm import WifiInfo
 from quilt_hp.services import account as account_service
+from tests.client_harness import connect
 from tests.tui_harness import load_snapshot
 
 # ── Hardware, creation times and Wi-Fi link details ─────────────────────────
@@ -299,7 +300,7 @@ async def test_client_account_methods_resolve_the_system() -> None:
         list_pending_invitations=AsyncMock(return_value=[]),
         get_partner_details=AsyncMock(return_value=None),
     )
-    client._account = account
+    connect(client, account=account)
     assert await client.list_system_users() == "users"
     account.list_system_users.assert_awaited_once_with("sys-1")
     assert await client.get_access_role() is AccessRole.ADMIN

@@ -15,6 +15,7 @@ from quilt_hp.models.enums import HVACMode
 from quilt_hp.models.space import Space
 from quilt_hp.models.system import SystemSnapshot
 from quilt_hp.services.hds import HomeDatastoreService
+from tests.client_harness import connect
 
 
 def _space_proto(
@@ -82,7 +83,7 @@ def _client(system: hds.HomeDatastoreSystem, ttl: float = 0.0) -> tuple[QuiltCli
         return system
 
     service._stub.GetHomeDatastoreSystem = get
-    client._hds = service
+    connect(client, hds=service)
     client._system_id = "sys"
     return client, [sent, fetches]
 
@@ -293,7 +294,7 @@ async def test_second_write_by_id_sees_the_first() -> None:
         system.spaces[0].controls.MergeFrom(request.space.controls)
         return request.space
 
-    client._hds._stub.UpdateSpace = update
+    client._connected().hds._stub.UpdateSpace = update
     await client.set_space("s1", mode=HVACMode.COOL)
     await client.set_space("s1", cool_setpoint_c=23.0)
     assert sent[1].controls.hvac_mode == hds.HVAC_MODE_COOL
@@ -311,8 +312,7 @@ async def test_invalidate_during_fetch_is_not_undone() -> None:
         await release.wait()
         return SystemSnapshot.from_proto(_system(_space_proto()))
 
-    client._hds = MagicMock()
-    client._hds.get_system = get_system
+    connect(client, hds=MagicMock(get_system=get_system))
     first = asyncio.create_task(client.get_snapshot())
     await asyncio.sleep(0)
     client.invalidate_snapshot()
