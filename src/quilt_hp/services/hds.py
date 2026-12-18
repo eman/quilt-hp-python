@@ -349,7 +349,7 @@ class HomeDatastoreService:
             if active_preset is not None and not active_preset.has_placeholder_setpoints:
                 heat = active_preset.heating_setpoint_c
                 cool = active_preset.cooling_setpoint_c
-        if mode is not None and mode != HVACMode.STANDBY and known:
+        if mode is not None and mode != HVACMode.STANDBY:
             linked = next((cs for cs in known if cs.id == cs_id), None)
             # A room holding the Standby placeholders is on an off preset, known or not.
             unknown = linked is None and cs_id and not c.has_standby_sentinel_setpoints

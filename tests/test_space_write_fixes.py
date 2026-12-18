@@ -112,10 +112,17 @@ async def test_turning_on_from_standby_uses_active_preset(mode: HVACMode, target
     assert c.comfort_setting_id_string == ("cs-active" if mode == HVACMode.HEAT else "")
 
 
-async def test_turning_on_from_standby_without_preset_uses_defaults() -> None:
+@pytest.mark.parametrize("presets", [None, []])
+async def test_turning_on_from_standby_without_preset_uses_defaults(
+    presets: list[ComfortSetting] | None,
+) -> None:
     service, sent = _service()
-    await service.update_space(Space.from_proto(_space_proto()), mode=HVACMode.HEAT)
+    await service.update_space(
+        Space.from_proto(_space_proto()), mode=HVACMode.HEAT, presets=presets
+    )
     c = sent[-1].controls
+    # Off its Off preset even with no presets to choose from, or it would show Off.
+    assert c.comfort_setting_id_string == ""
     assert c.heating_temperature_setpoint_c == DEFAULT_HEAT_SETPOINT_C
     assert c.cooling_temperature_setpoint_c == DEFAULT_COOL_SETPOINT_C
     assert c.temperature_setpoint_c == DEFAULT_HEAT_SETPOINT_C
