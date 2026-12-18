@@ -52,6 +52,18 @@ class _HomeDatastoreServiceStub(Protocol):
     async def UpdateController(self, request: hds.UpdateControllerRequest) -> object: ...
 
 
+def _require_blocks(item: Any, block: str) -> None:
+    """Refuse to write a block back from an object that doesn't have it.
+
+    A write replaces the whole block, so the placeholders would erase the real values.
+    """
+    if block in item.missing_blocks:
+        raise ValueError(
+            f"This {type(item).__name__}'s {block} are unknown (a partial update?); fetch it "
+            "first so the change doesn't erase them."
+        )
+
+
 def _now_ts() -> Timestamp:
     ts = Timestamp()
     ts.FromSeconds(int(time.time()))
@@ -328,6 +340,7 @@ class HomeDatastoreService:
             ValueError: if a setpoint is given for DRY mode, which has none, or is not
                 between 8 and 40 °C.
         """
+        _require_blocks(snapshot_space, "controls")
         controls = plan_space_controls(
             snapshot_space.controls,
             mode=mode,
@@ -364,6 +377,7 @@ class HomeDatastoreService:
         All current settings fields are echoed back to avoid the server clearing
         fields that are absent from a partial proto (name, timezone, etc.).
         """
+        _require_blocks(snapshot_space, "settings")
         s = snapshot_space.settings
         diff = hds.Space(
             header=hds.EntityMetadata(
@@ -418,7 +432,7 @@ class HomeDatastoreService:
         Sends a sparse UpdateController diff with only the blocks being changed. The sensor
         switch is the diff the app sends (header + ``controls``). A rename sends ``settings``
         with the current description echoed, as for the other settings updates, so it needs a
-        ``Controller`` whose settings are known (``description`` not None).
+        ``Controller`` whose settings are known (not in ``missing_blocks``).
         """
         if name is None and uses_dial_temperature is None:
             raise ValueError("Give a name, uses_dial_temperature, or both.")
@@ -428,15 +442,11 @@ class HomeDatastoreService:
         if name is not None:
             if not name.strip():
                 raise ValueError("A Dial's name can't be empty.")
-            if controller.description is None:
-                raise ValueError(
-                    "This Dial's settings are unknown (a partial update?); fetch it first so "
-                    "renaming doesn't erase its description."
-                )
+            _require_blocks(controller, "settings")
             diff.settings.CopyFrom(
                 hds.ControllerSettings(
                     name=name.strip(),
-                    description=controller.description,
+                    description=controller.description or "",
                     updated_ts=_now_ts(),
                 )
             )
@@ -472,6 +482,7 @@ class HomeDatastoreService:
         led_animation: int | None = None,
     ) -> IndoorUnit:
         """Update indoor unit controls (fan, louver, LED)."""
+        _require_blocks(idu, "controls")
         c = idu.controls
         if fan_speed is not None:
             fan_mode_val, fan_pct = fan_speed.to_wire()
@@ -537,6 +548,7 @@ class HomeDatastoreService:
 
         Includes presence fence geometry and default brightness.
         """
+        _require_blocks(idu, "settings")
         st = idu.settings
         diff = hds.IndoorUnit(
             header=hds.EntityMetadata(

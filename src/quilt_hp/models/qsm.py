@@ -18,6 +18,7 @@ from quilt_hp.models._helpers import (
     controls_updated_at,
     enum_or,
     local_comms_last_session_change,
+    missing_blocks,
     parse_wifi_state,
     present_submsg,
     timestamp_or_none,
@@ -159,13 +160,19 @@ class QuiltSmartModule:
     created_at: datetime | None = None
     """When this module was added to the system."""
     local_comms_updated_at: datetime | None = None
-    controls_absent: bool = False
-    """True for a partial update without controls; ``led_color_code`` is then meaningless."""
     controls_written_at: datetime | None = None
     """``header.updated_ts`` of the last update with controls. The server sets it when controls
     or settings are written; automatic changes, such as auto-away, may not advance it."""
     controls_updated_at: datetime | None = None
     """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
+    missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
+    """Which of ``controls`` and ``relationships`` the server's message left out, as a partial stream
+    update does. The fields they hold are then placeholders, not values."""
+
+    @property
+    def controls_absent(self) -> bool:
+        """True for a partial update without controls; ``led_color_code`` is then meaningless."""
+        return "controls" in self.missing_blocks
 
     @classmethod
     def from_proto(cls, proto: object) -> QuiltSmartModule:
@@ -208,7 +215,6 @@ class QuiltSmartModule:
             controls_updated_at=controls_updated_at(p),
             system_id=p.header.system_id,
             led_color_code=c.led_color_code if c is not None else 0,
-            controls_absent=c is None,
             sensors=sensors,
             hosted_wifi=_wifi(present_submsg(proto, "hosted_wifi_state")),
             ap_wifi=_wifi(present_submsg(proto, "ap_wifi_state")),
@@ -233,4 +239,5 @@ class QuiltSmartModule:
             ),
             local_comms_last_session_change=local_comms_last_session_change(lc),
             local_comms_updated_at=timestamp_or_none(getattr(lc, "updated_ts", None)),
+            missing_blocks=missing_blocks(proto, "controls", "relationships"),
         )

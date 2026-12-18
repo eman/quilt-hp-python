@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, cast
 
 from quilt_hp.models._helpers import (
     enum_or,
     lookup_hardware,
+    missing_blocks,
     present_submsg,
     timestamp_or_none,
     unknown_value,
@@ -53,6 +54,9 @@ class OutdoorUnit:
     unknown_hvac_state: int = 0  # wire value of hvac_state if not known here, else 0
     state_updated_at: datetime | None = None
     """When ``hvac_state`` was reported."""
+    missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
+    """Which of ``state`` and ``relationships`` the server's message left out, as a partial stream
+    update does. The fields they hold are then placeholders, not values."""
 
     @classmethod
     def from_proto(cls, proto: object, hw_map: dict[str, object] | None = None) -> OutdoorUnit:
@@ -102,4 +106,5 @@ class OutdoorUnit:
                 else None
             ),
             created_at=timestamp_or_none(getattr(cast("Any", proto).header, "created_ts", None)),
+            missing_blocks=missing_blocks(proto, "state", "relationships"),
         )

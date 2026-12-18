@@ -18,8 +18,9 @@ import contextlib
 import logging
 import time
 import weakref
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Protocol, Self, TypeVar
+from collections.abc import Awaitable, Callable
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Protocol, Self, TypeVar, cast
 
 from quilt_hp.auth import OtpCallback, authenticate
 from quilt_hp.const import Environment
@@ -89,7 +90,12 @@ class _HasId(Protocol):
     id: str
 
 
+class _Partial(_HasId, Protocol):
+    missing_blocks: frozenset[str]
+
+
 TResolved = TypeVar("TResolved", bound=_HasId)
+TPartial = TypeVar("TPartial", bound=_Partial)
 
 
 class QuiltClient:
@@ -234,6 +240,21 @@ class QuiltClient:
             if candidate.id == item:
                 return candidate
         raise QuiltNotFoundError(f"{kind} {item!r} not found")
+
+    async def _with_block(
+        self, item: TPartial, block: str, fetch: Callable[[str], Awaitable[TPartial]]
+    ) -> TPartial:
+        """``item`` with the block a write is about to replace, fetched if it isn't known.
+
+        A partial object, such as one from a stream callback, can lack it; writing its
+        placeholders back would erase the real values.
+        """
+        if block not in item.missing_blocks:
+            return item
+        fetched = await fetch(item.id)
+        # If the server has none either, there is nothing to erase.
+        known = replace(cast("Any", fetched), missing_blocks=fetched.missing_blocks - {block})
+        return cast("TPartial", known)
 
     # --- Auth ---
 
@@ -517,6 +538,7 @@ class QuiltClient:
             if found is None:
                 raise QuiltNotFoundError(f"Space {space!r} not found")
             space = found
+        space = await self._with_block(space, "controls", hds.get_space)
         presets = None
         if needs_presets(space.controls, mode):
             if snapshot is None:
@@ -553,6 +575,7 @@ class QuiltClient:
         space = await self._resolve_snapshot_item(
             space, items=lambda snapshot: snapshot.spaces, kind="Space"
         )
+        space = await self._with_block(space, "settings", hds.get_space)
         return self._written(
             await hds.update_space_settings(
                 space,
@@ -584,10 +607,8 @@ class QuiltClient:
         controller = await self._resolve_snapshot_item(
             controller, items=lambda snapshot: snapshot.controllers, kind="Controller"
         )
-        if name is not None and controller.description is None:
-            # A partial Controller (e.g. a stream diff) doesn't know its description; fetch it
-            # so the rename doesn't erase it.
-            controller = await hds.get_controller(controller.id)
+        if name is not None:
+            controller = await self._with_block(controller, "settings", hds.get_controller)
         updated = await hds.update_controller(
             controller, name=name, uses_dial_temperature=uses_dial_temperature
         )
@@ -624,6 +645,7 @@ class QuiltClient:
             items=lambda snapshot: snapshot.indoor_units,
             kind="Indoor unit",
         )
+        idu = await self._with_block(idu, "controls", hds.get_indoor_unit)
         return self._written(
             await hds.update_indoor_unit(
                 idu,
@@ -665,6 +687,7 @@ class QuiltClient:
             items=lambda snapshot: snapshot.indoor_units,
             kind="Indoor unit",
         )
+        idu = await self._with_block(idu, "settings", hds.get_indoor_unit)
         return self._written(
             await hds.update_indoor_unit_settings(
                 idu,

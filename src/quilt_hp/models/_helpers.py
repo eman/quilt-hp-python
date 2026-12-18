@@ -65,6 +65,11 @@ def present_submsg(proto: object, name: str) -> object | None:
     return getattr(proto, name) if proto_has_field(proto, name) else None
 
 
+def missing_blocks(proto: object, *names: str) -> frozenset[str]:
+    """The sub-messages among ``names`` that are absent from the wire."""
+    return frozenset(name for name in names if not proto_has_field(proto, name))
+
+
 def timestamp_or_none(ts: object) -> datetime | None:
     """Convert a proto Timestamp to a datetime, or None when unset/absent."""
     if ts is None:

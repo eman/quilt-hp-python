@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, ClassVar, cast
 
@@ -14,6 +14,7 @@ from quilt_hp.models._helpers import (
     controls_updated_at,
     enum_or,
     lookup_hardware,
+    missing_blocks,
     present_submsg,
     reported_recently,
     timestamp_or_none,
@@ -392,6 +393,9 @@ class IndoorUnit:
     """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
     settings_written_at: datetime | None = None
     """``header.updated_ts`` of the last update with settings."""
+    missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
+    """Which of ``settings``, ``controls``, ``state`` and ``relationships`` the server's message left out, as a partial stream
+    update does. The fields they hold are then placeholders, not values."""
 
     @property
     def dew_point_c(self) -> float | None:
@@ -496,9 +500,8 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
     """Internal: convert a proto IndoorUnit to our model.
 
     Sub-messages absent from a sparse stream diff parse to ``None`` (for
-    optional model fields) or sentinel defaults (for ``controls``/``state``/
-    ``settings``) that ``SystemSnapshot.apply_indoor_unit`` uses to preserve
-    existing snapshot data.  Presence is detected with ``HasField`` — proto3
+    optional model fields) or to placeholder values named in ``missing_blocks``,
+    so ``SystemSnapshot.apply_indoor_unit`` keeps the existing data.  Presence is detected with ``HasField`` — proto3
     truthiness cannot detect absent sub-messages.
     """
     from quilt_hp.models.enums import HVACMode, HVACState
@@ -658,7 +661,6 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
             led_state=enum_or(LightState, c.led_state, LightState.UNSPECIFIED),
         )
     else:
-        # All-sentinel controls: apply_indoor_unit detects and preserves.
         controls = IndoorUnitControls(
             fan_speed=FanSpeed.from_wire(0, 0.0),
             louver_mode=LouverMode.UNSPECIFIED,
@@ -780,5 +782,6 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
         controls_written_at=written_at(p, "controls"),
         settings_written_at=written_at(p, "settings"),
         controls_updated_at=controls_updated_at(p),
+        missing_blocks=missing_blocks(p, "settings", "controls", "state", "relationships"),
         **hardware,
     )

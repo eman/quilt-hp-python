@@ -10,11 +10,17 @@ ControllerRemoteSensor: sensor capability of a Controller (Dial) for zones.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, NamedTuple, cast
 
-from quilt_hp.models._helpers import enum_or, present_submsg, timestamp_or_none, unknown_value
+from quilt_hp.models._helpers import (
+    enum_or,
+    missing_blocks,
+    present_submsg,
+    timestamp_or_none,
+    unknown_value,
+)
 from quilt_hp.models.enums import RemoteSensorControlMode
 
 
@@ -95,6 +101,9 @@ class RemoteSensor:
     unknown_control_mode: int = 0  # wire value of control_mode if not known here, else 0
     updated_at: datetime | None = None
     """When the readings were last published (``RemoteSensorState.updated_ts``)."""
+    missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
+    """Which of ``controls`` and ``relationships`` the server's message left out, as a partial stream
+    update does. The fields they hold are then placeholders, not values."""
 
     @classmethod
     def from_proto(cls, proto: object) -> RemoteSensor:
@@ -114,6 +123,7 @@ class RemoteSensor:
             measurement_changed_at=st.measurement_changed_at,
             sequence_number=st.sequence_number,
             updated_at=st.updated_at,
+            missing_blocks=missing_blocks(proto, "controls", "relationships"),
         )
 
 
@@ -145,6 +155,9 @@ class ControllerRemoteSensor:
     unknown_control_mode: int = 0  # wire value of control_mode if not known here, else 0
     updated_at: datetime | None = None
     """When the readings were last published (``RemoteSensorState.updated_ts``)."""
+    missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
+    """Which of ``controls`` and ``relationships`` the server's message left out, as a partial stream
+    update does. The fields they hold are then placeholders, not values."""
 
     @classmethod
     def from_proto(cls, proto: object) -> ControllerRemoteSensor:
@@ -164,4 +177,5 @@ class ControllerRemoteSensor:
             measurement_changed_at=st.measurement_changed_at,
             sequence_number=st.sequence_number,
             updated_at=st.updated_at,
+            missing_blocks=missing_blocks(proto, "controls", "relationships"),
         )

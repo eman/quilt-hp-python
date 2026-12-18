@@ -87,6 +87,7 @@ async def test_rename_never_blanks_an_unknown_description() -> None:
     snap = load_snapshot()
     partial = snap.controllers[0]
     partial.description = None
+    partial.missing_blocks = frozenset({"settings"})
     service, stub = _service()
     with pytest.raises(ValueError, match="settings are unknown"):
         await service.update_controller(partial, name="Hall Dial")

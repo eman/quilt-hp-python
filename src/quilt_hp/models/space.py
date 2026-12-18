@@ -15,6 +15,7 @@ from quilt_hp.const import (
 from quilt_hp.models._helpers import (
     controls_updated_at,
     enum_or,
+    missing_blocks,
     present_submsg,
     timestamp_or_none,
     unknown_value,
@@ -206,6 +207,9 @@ class Space:
     """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
     settings_written_at: datetime | None = None
     """``header.updated_ts`` of the last update with settings."""
+    missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
+    """Which of ``settings``, ``controls``, ``state`` and ``relationships`` the server's message left out, as a partial stream
+    update does. The fields they hold are then placeholders, not values."""
 
     @property
     def occupancy_state(self) -> OccupancyState | None:
@@ -266,10 +270,8 @@ class Space:
 def _space_from_proto(proto: object) -> Space:
     """Internal: convert a proto Space to our model.
 
-    Sub-messages absent from a sparse stream diff parse to sentinel values
-    (``settings.name == ""``, ``controls.hvac_mode == UNSPECIFIED``,
-    ``state.ambient_temperature_c is None``) that
-    ``SystemSnapshot.apply_space`` uses to preserve existing snapshot data.
+    Sub-messages absent from a sparse stream diff parse to placeholder values and are named
+    in ``missing_blocks``, so ``SystemSnapshot.apply_space`` keeps the existing data.
     """
     p = cast("Any", proto)
 
@@ -374,4 +376,5 @@ def _space_from_proto(proto: object) -> Space:
         controls_written_at=written_at(p, "controls"),
         settings_written_at=written_at(p, "settings"),
         controls_updated_at=controls_updated_at(p),
+        missing_blocks=missing_blocks(p, "settings", "controls", "state", "relationships"),
     )
