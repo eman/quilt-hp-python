@@ -11,7 +11,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import math
 import os
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -32,6 +31,9 @@ except ImportError:  # pragma: no cover - non-POSIX platforms
     fcntl = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
+
+# No real unix time is this large, in seconds. Also refuses infinity (and NaN compares false).
+_MAX_EXPIRY = 1e12
 
 
 def _warn_if_permission_error(action: str, path: Path, exc: OSError) -> None:
@@ -150,7 +152,7 @@ class FileStore:
                 "id_token": str(id_token),
                 "refresh_token": str(refresh_token),
                 "expires_at": int() | float() as expires_at,
-            } if math.isfinite(expires_at):
+            } if 0 <= expires_at < _MAX_EXPIRY:
                 return CachedTokens(id_token, refresh_token, expires_at)
         logger.warning("Ignoring a malformed entry in token file %s", self._token_path())
         return None
