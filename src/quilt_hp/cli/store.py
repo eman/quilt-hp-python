@@ -152,7 +152,7 @@ class FileStore:
                 "id_token": str(id_token),
                 "refresh_token": str(refresh_token),
                 "expires_at": int() | float() as expires_at,
-            } if 0 <= expires_at < _MAX_EXPIRY:
+            } if id_token and expires_at is not True and 0 < expires_at < _MAX_EXPIRY:
                 return CachedTokens(id_token, refresh_token, expires_at)
         logger.warning("Ignoring a malformed entry in token file %s", self._token_path())
         return None

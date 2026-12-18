@@ -77,8 +77,12 @@ class _AuthInterceptor(
         self,
         client_call_details: grpc.aio.ClientCallDetails,
         default_timeout: float | None = None,
+        *,
+        retry: bool = False,
     ) -> grpc.aio.ClientCallDetails:
         existing = list(client_call_details.metadata or [])
+        if retry:  # the token the call came with, if any, was just rejected
+            existing = [(key, value) for key, value in existing if key.lower() != "authorization"]
         # Never duplicate keys: explicit per-call metadata (e.g. the notifier
         # stream's metadata_provider) wins over interceptor-supplied values.
         # Some proxies reject repeated authorization headers.
@@ -125,7 +129,8 @@ class _AuthInterceptor(
                 or the credentials are otherwise invalid.
         """
         await self._refresh(rejected)
-        call = await continuation(self._patch(client_call_details, RPC_TIMEOUT_S), request)
+        retry = self._patch(client_call_details, RPC_TIMEOUT_S, retry=True)
+        call = await continuation(retry, request)
         try:
             return await cast("Awaitable[object]", call)
         except grpc.aio.AioRpcError as exc:
@@ -177,7 +182,8 @@ class _AuthInterceptor(
             if exc.code() == grpc.StatusCode.UNAUTHENTICATED and self._refresh_callback:
                 logger.info("Retrying streaming RPC setup after UNAUTHENTICATED response")
                 await self._refresh(sent)
-                retried = await continuation(self._patch(client_call_details), request)
+                retry = self._patch(client_call_details, retry=True)
+                retried = await continuation(retry, request)
                 try:
                     await cast("Any", retried).wait_for_connection()
                 except grpc.aio.AioRpcError as retry_exc:
