@@ -18,11 +18,12 @@ from quilt_hp.cli.constants import (
 )
 from quilt_hp.cli.tui.format import _FAN_CYCLE, _LOUVER_CYCLE, _MODE_CYCLE, _cycle_next
 from quilt_hp.models.enums import FanSpeed, HVACMode, LouverMode
+from quilt_hp.services.space_controls import real_cooling_setpoint, real_heating_setpoint
 
 if TYPE_CHECKING:
     from quilt_hp.client import QuiltClient
     from quilt_hp.models.indoor_unit import IndoorUnit
-    from quilt_hp.models.space import Space
+    from quilt_hp.models.space import Space, SpaceControls
     from quilt_hp.models.system import SystemSnapshot
 
 STEP_C = 0.5
@@ -51,6 +52,15 @@ class SetpointChange:
     cool_c: float | None = None
 
 
+def current_setpoint(controls: SpaceControls, which: str) -> float:
+    """The room's "heat" or "cool" setpoint to change from: a default while it has none."""
+    if which == "cool":
+        cool = real_cooling_setpoint(controls)
+        return cool if cool is not None else DEFAULT_COOL_SETPOINT_C
+    heat = real_heating_setpoint(controls)
+    return heat if heat is not None else DEFAULT_HEAT_SETPOINT_C
+
+
 def nudge_setpoint(space: Space, direction: int, use_f: bool = False) -> SetpointChange | None:
     """The change ``+`` (direction 1) or ``−`` (-1) makes, or None when the mode has no setpoint.
 
@@ -60,8 +70,7 @@ def nudge_setpoint(space: Space, direction: int, use_f: bool = False) -> Setpoin
     """
     c = space.controls
     step = (STEP_F_IN_C if use_f else STEP_C) * direction
-    heat = c.heating_setpoint_c or DEFAULT_HEAT_SETPOINT_C
-    cool = c.cooling_setpoint_c or DEFAULT_COOL_SETPOINT_C
+    heat, cool = current_setpoint(c, "heat"), current_setpoint(c, "cool")
     if c.hvac_mode == HVACMode.COOL:
         return SetpointChange(cool_c=clamp_setpoint_c(cool + step))
     if c.hvac_mode == HVACMode.HEAT:
