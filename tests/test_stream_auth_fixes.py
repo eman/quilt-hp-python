@@ -373,13 +373,6 @@ def test_offline_dial_stays_offline_when_debounced_with_a_stateless_diff() -> No
         assert dial.state_empty
 
 
-def test_every_dispatched_kind_can_be_coalesced() -> None:
-    """Each kind _dispatch_entity uses must find its model, or debouncing drops older updates."""
-    from quilt_hp.services.streaming import _APPLY_METHODS, _MODEL_BY_KIND
-
-    assert set(_APPLY_METHODS) <= set(_MODEL_BY_KIND)
-
-
 def test_debounced_qsm_keeps_the_older_updates_blocks() -> None:
     from quilt_hp.models.qsm import QuiltSmartModule
 

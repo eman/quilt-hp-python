@@ -24,7 +24,6 @@ from quilt_hp.models.system import (
     SystemSnapshot,
 )
 from quilt_hp.services.hds import HomeDatastoreService
-from quilt_hp.services.streaming import _APPLY_METHODS
 
 MODELS = {
     "space": (Space, hds.Space),
@@ -54,7 +53,7 @@ def test_every_tracked_block_is_named_when_absent_and_merged(kind: str) -> None:
         for first, second in ((proto, message(header=HEADER)), (message(header=HEADER), proto)):
             snap = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
             setattr(snap, _SNAPSHOT_LISTS[kind], [model.from_proto(first)])
-            merged = getattr(snap, _APPLY_METHODS[kind])(model.from_proto(second))
+            merged = getattr(snap, f"apply_{kind}")(model.from_proto(second))
             assert merged.missing_blocks == set(blocks) - {block}
 
 

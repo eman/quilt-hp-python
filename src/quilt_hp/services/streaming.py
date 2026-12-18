@@ -81,45 +81,28 @@ class _NotifierServiceStub(Protocol):
 RefreshCallback = Callable[[], Awaitable[None]] | Callable[[TokenRefreshContext], Awaitable[None]]
 
 type _EventKey = tuple[str, str]
-type _AnyCallback = Callable[[Any], Awaitable[None] | None]
+type _AnyCallback = Callable[..., Awaitable[None] | None]
 
 
-# HomeDatastoreObjectDiff oneof member -> (StreamEvent attribute, model class).
-_DIFF_MODELS: dict[str, tuple[str, Any]] = {
-    "space": ("space", Space),
-    "indoor_unit": ("indoor_unit", IndoorUnit),
-    "outdoor_unit": ("outdoor_unit", OutdoorUnit),
-    "controller": ("controller", Controller),
-    "quilt_smart_module": ("qsm", QuiltSmartModule),
-    "remote_sensor": ("remote_sensor", RemoteSensor),
-    "controller_remote_sensor": ("controller_remote_sensor", ControllerRemoteSensor),
-    "software_update_info": ("software_update_info", SoftwareUpdateInfo),
-    "comfort_setting": ("comfort_setting", ComfortSetting),
-    "schedule_day": ("schedule_day", ScheduleDay),
-    "schedule_week": ("schedule_week", ScheduleWeek),
-    "location": ("location", Location),
+# The kinds of object the stream sends: StreamEvent attribute -> model. SystemSnapshot merges each
+# with its ``apply_<kind>`` method.
+_MODELS: dict[str, Any] = {
+    "space": Space,
+    "indoor_unit": IndoorUnit,
+    "outdoor_unit": OutdoorUnit,
+    "controller": Controller,
+    "qsm": QuiltSmartModule,
+    "remote_sensor": RemoteSensor,
+    "controller_remote_sensor": ControllerRemoteSensor,
+    "software_update_info": SoftwareUpdateInfo,
+    "comfort_setting": ComfortSetting,
+    "schedule_day": ScheduleDay,
+    "schedule_week": ScheduleWeek,
+    "location": Location,
 }
 
-
-# Keyed like _dispatch_entity's kinds (the StreamEvent attribute names: "qsm", not the
-# "quilt_smart_module" of the wire).
-_MODEL_BY_KIND: dict[str, Any] = {attr: model for attr, model in _DIFF_MODELS.values()}
-
-# The snapshot method that merges an update of each kind (see _coalesce).
-_APPLY_METHODS = {
-    "space": "apply_space",
-    "indoor_unit": "apply_indoor_unit",
-    "outdoor_unit": "apply_outdoor_unit",
-    "controller": "apply_controller",
-    "qsm": "apply_qsm",
-    "remote_sensor": "apply_remote_sensor",
-    "controller_remote_sensor": "apply_controller_remote_sensor",
-    "software_update_info": "apply_software_update_info",
-    "comfort_setting": "apply_comfort_setting",
-    "schedule_day": "apply_schedule_day",
-    "schedule_week": "apply_schedule_week",
-    "location": "apply_location",
-}
+# HomeDatastoreObjectDiff members whose kind has another name.
+_KIND_BY_DIFF_FIELD = {"quilt_smart_module": "qsm"}
 
 
 def _coalesce(kind: str, older: Any, newer: Any) -> Any:
@@ -130,13 +113,12 @@ def _coalesce(kind: str, older: Any, newer: Any) -> Any:
     each with its own date; a block is replaced only by a newer one; objects sent whole are
     replaced, unless the newer copy is older.
     """
-    model = _MODEL_BY_KIND.get(kind)
-    if model is None or not isinstance(older, model) or not isinstance(newer, model):
+    model = _MODELS[kind]
+    if not isinstance(older, model) or not isinstance(newer, model):
         return newer
     scratch = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
-    attr = _SNAPSHOT_LISTS[kind]
-    setattr(scratch, attr, [older])
-    return getattr(scratch, _APPLY_METHODS[kind])(newer)
+    setattr(scratch, _SNAPSHOT_LISTS[kind], [older])
+    return getattr(scratch, f"apply_{kind}")(newer)
 
 
 def _make_subscribe_request(topics: list[str]) -> notifier.SubscribeRequest:
@@ -148,11 +130,20 @@ def _make_subscribe_request(topics: list[str]) -> notifier.SubscribeRequest:
     )
 
 
-async def _dispatch[T](cb: Callable[[T], Awaitable[None] | None], arg: T) -> None:
+async def _dispatch(cb: _AnyCallback, *args: Any) -> None:
     """Call a callback, awaiting it if it returns a coroutine."""
-    result = cb(arg)
+    result = cb(*args)
     if asyncio.iscoroutine(result):
         await result
+
+
+def _entity_id(entity: object) -> str:
+    return str(getattr(entity, "id", ""))
+
+
+def _label(kind: str) -> str:
+    """The kind as log messages name it."""
+    return "QSM" if kind == "qsm" else kind.replace("_", " ")
 
 
 _REFUSED_TOPIC_EVENTS: dict[int, str] = {
@@ -193,7 +184,6 @@ class StreamEvent:
 class _PendingDispatch:
     value: Any
     callbacks: tuple[_AnyCallback, ...]
-    error_message: str
     task: asyncio.Task[None]
 
 
@@ -241,18 +231,9 @@ class NotifierStream:
     _reconnect_delay_s: float = 1.0
     _debounce_s: float = 0.0
 
-    _space_callbacks: list[SpaceCallback] = field(default_factory=list, init=False)
-    _idu_callbacks: list[IndoorUnitCallback] = field(default_factory=list, init=False)
-    _odu_callbacks: list[OutdoorUnitCallback] = field(default_factory=list, init=False)
-    _ctrl_callbacks: list[ControllerCallback] = field(default_factory=list, init=False)
-    _qsm_callbacks: list[QsmCallback] = field(default_factory=list, init=False)
-    _rs_callbacks: list[RemoteSensorCallback] = field(default_factory=list, init=False)
-    _crs_callbacks: list[ControllerRemoteSensorCallback] = field(default_factory=list, init=False)
-    _sui_callbacks: list[SoftwareUpdateInfoCallback] = field(default_factory=list, init=False)
-    _cs_callbacks: list[ComfortSettingCallback] = field(default_factory=list, init=False)
-    _day_callbacks: list[ScheduleDayCallback] = field(default_factory=list, init=False)
-    _week_callbacks: list[ScheduleWeekCallback] = field(default_factory=list, init=False)
-    _loc_callbacks: list[LocationCallback] = field(default_factory=list, init=False)
+    _update_callbacks: dict[str, list[Any]] = field(
+        default_factory=lambda: {kind: [] for kind in _MODELS}, init=False
+    )
     _error_callbacks: list[ErrorCallback] = field(default_factory=list, init=False)
     _delete_callbacks: list[DeleteCallback] = field(default_factory=list, init=False)
     _connected_callbacks: list[ConnectedCallback] = field(default_factory=list, init=False)
@@ -331,53 +312,53 @@ class NotifierStream:
 
     def on_space_update(self, callback: SpaceCallback) -> Unsubscribe:
         """Register a callback for space change events (sync or async)."""
-        return self._register(self._space_callbacks, callback)
+        return self._register(self._update_callbacks["space"], callback)
 
     def on_indoor_unit_update(self, callback: IndoorUnitCallback) -> Unsubscribe:
         """Register a callback for indoor unit change events (sync or async)."""
-        return self._register(self._idu_callbacks, callback)
+        return self._register(self._update_callbacks["indoor_unit"], callback)
 
     def on_outdoor_unit_update(self, callback: OutdoorUnitCallback) -> Unsubscribe:
         """Register callback for outdoor unit change events."""
-        return self._register(self._odu_callbacks, callback)
+        return self._register(self._update_callbacks["outdoor_unit"], callback)
 
     def on_controller_update(self, callback: ControllerCallback) -> Unsubscribe:
         """Register callback for controller (Dial) change events."""
-        return self._register(self._ctrl_callbacks, callback)
+        return self._register(self._update_callbacks["controller"], callback)
 
     def on_qsm_update(self, callback: QsmCallback) -> Unsubscribe:
         """Register callback for QuiltSmartModule change events."""
-        return self._register(self._qsm_callbacks, callback)
+        return self._register(self._update_callbacks["qsm"], callback)
 
     def on_remote_sensor_update(self, callback: RemoteSensorCallback) -> Unsubscribe:
         """Register callback for RemoteSensor change events."""
-        return self._register(self._rs_callbacks, callback)
+        return self._register(self._update_callbacks["remote_sensor"], callback)
 
     def on_controller_remote_sensor_update(
         self, callback: ControllerRemoteSensorCallback
     ) -> Unsubscribe:
         """Register callback for ControllerRemoteSensor change events."""
-        return self._register(self._crs_callbacks, callback)
+        return self._register(self._update_callbacks["controller_remote_sensor"], callback)
 
     def on_software_update_info(self, callback: SoftwareUpdateInfoCallback) -> Unsubscribe:
         """Register callback for SoftwareUpdateInfo change events."""
-        return self._register(self._sui_callbacks, callback)
+        return self._register(self._update_callbacks["software_update_info"], callback)
 
     def on_comfort_setting_update(self, callback: ComfortSettingCallback) -> Unsubscribe:
         """Register callback for comfort preset changes (sent as the whole preset)."""
-        return self._register(self._cs_callbacks, callback)
+        return self._register(self._update_callbacks["comfort_setting"], callback)
 
     def on_schedule_day_update(self, callback: ScheduleDayCallback) -> Unsubscribe:
         """Register callback for schedule day changes (sent as the whole day)."""
-        return self._register(self._day_callbacks, callback)
+        return self._register(self._update_callbacks["schedule_day"], callback)
 
     def on_schedule_week_update(self, callback: ScheduleWeekCallback) -> Unsubscribe:
         """Register callback for schedule week changes (sent as the whole week)."""
-        return self._register(self._week_callbacks, callback)
+        return self._register(self._update_callbacks["schedule_week"], callback)
 
     def on_location_update(self, callback: LocationCallback) -> Unsubscribe:
         """Register callback for location changes, e.g. schedules paused or resumed."""
-        return self._register(self._loc_callbacks, callback)
+        return self._register(self._update_callbacks["location"], callback)
 
     def on_delete(self, callback: DeleteCallback) -> Unsubscribe:
         """Register a callback for deleted objects, called with ``(kind, entity_id)``.
@@ -492,82 +473,48 @@ class NotifierStream:
         event.system_version = note.system_version or None
         diff = note.payload
         which = diff.WhichOneof("data")
-        if which is None or which not in _DIFF_MODELS:
+        kind = _KIND_BY_DIFF_FIELD.get(which, which) if which else None
+        if which is None or kind not in _MODELS:
             # An entity type the models don't cover (e.g. automation, ducted_zone).
             event.raw_bytes = payload
             return event
-        attr, model = _DIFF_MODELS[which]
-        setattr(event, attr, model.from_proto(getattr(diff, which)))
+        setattr(event, kind, _MODELS[kind].from_proto(getattr(diff, which)))
         return event
 
-    async def _dispatch_delete(self, parsed: StreamEvent) -> None:
-        for kind in _DIFF_MODELS.values():
-            entity = getattr(parsed, kind[0])
-            if entity is None:
-                continue
-            entity_id = str(getattr(entity, "id", ""))
-            # A debounced update still pending for this object must not land after the delete.
-            async with self._pending_dispatch_lock:
-                pending = self._pending_dispatches.pop((kind[0], entity_id), None)
-            if pending is not None:
-                pending.task.cancel()
-            for callback in list(self._delete_callbacks):
-                try:
-                    result = callback(kind[0], entity_id)
-                    if asyncio.iscoroutine(result):
-                        await result
-                except Exception:
-                    logger.exception("Error in delete callback")
-
-    async def _invoke_callbacks[T](
-        self,
-        callbacks: Sequence[Callable[[T], Awaitable[None] | None]],
-        arg: T,
-        error_message: str,
+    async def _invoke_callbacks(
+        self, callbacks: Sequence[_AnyCallback], description: str, *args: Any
     ) -> None:
         # Iterate a snapshot: a callback may unsubscribe itself (or others)
         # while being dispatched.
         for callback in list(callbacks):
             try:
-                await _dispatch(callback, arg)
+                await _dispatch(callback, *args)
             except Exception:
-                logger.exception(error_message)
+                logger.exception("Error in %s callback", description)
 
     async def _dispatch_debounced(self, key: _EventKey) -> None:
-        try:
-            await asyncio.sleep(self._debounce_s)
-            async with self._pending_dispatch_lock:
-                pending = self._pending_dispatches.get(key)
-                if pending is None or pending.task is not asyncio.current_task():
-                    return
-                self._pending_dispatches.pop(key, None)
-            await self._invoke_callbacks(pending.callbacks, pending.value, pending.error_message)
-        except asyncio.CancelledError:
-            raise
+        await asyncio.sleep(self._debounce_s)
+        async with self._pending_dispatch_lock:
+            pending = self._pending_dispatches.get(key)
+            if pending is None or pending.task is not asyncio.current_task():
+                return
+            self._pending_dispatches.pop(key, None)
+        await self._invoke_callbacks(pending.callbacks, _label(key[0]), pending.value)
 
-    async def _queue_debounced_dispatch[T](
-        self,
-        entity_type: str,
-        entity: T,
-        callbacks: Sequence[Callable[[T], Awaitable[None] | None]],
-        error_message: str,
-    ) -> None:
-        key = (entity_type, str(getattr(cast("Any", entity), "id", "")))
-        callback_snapshot = tuple(cast("Sequence[_AnyCallback]", callbacks))
-        value: Any = entity
+    async def _queue_debounced_dispatch(self, kind: str, entity: Any) -> None:
+        key = (kind, _entity_id(entity))
+        value = entity
         async with self._pending_dispatch_lock:
             existing = self._pending_dispatches.get(key)
             if existing is not None:
                 existing.task.cancel()
                 # Diffs are sparse: the pending one may carry blocks this one doesn't, so
                 # combine them rather than drop it.
-                value = _coalesce(entity_type, existing.value, entity)
-            task = asyncio.create_task(self._dispatch_debounced(key))
+                value = _coalesce(kind, existing.value, entity)
             self._pending_dispatches[key] = _PendingDispatch(
                 value=value,
-                callbacks=callback_snapshot,
-                error_message=error_message,
-                task=task,
+                callbacks=tuple(self._update_callbacks[kind]),
+                task=asyncio.create_task(self._dispatch_debounced(key)),
             )
 
     async def _cancel_pending_dispatches(self) -> None:
@@ -579,96 +526,35 @@ class NotifierStream:
         if pending:
             await asyncio.gather(*(item.task for item in pending), return_exceptions=True)
 
-    async def _dispatch_entity[T](
-        self,
-        entity_type: str,
-        entity: T,
-        callbacks: Sequence[Callable[[T], Awaitable[None] | None]],
-        error_message: str,
-    ) -> None:
-        if self._debounce_s <= 0:
-            await self._invoke_callbacks(callbacks, entity, error_message)
-            return
-        await self._queue_debounced_dispatch(entity_type, entity, callbacks, error_message)
+    async def _dispatch_update(self, kind: str, entity: Any) -> None:
+        if self._debounce_s > 0:
+            await self._queue_debounced_dispatch(kind, entity)
+        else:
+            await self._invoke_callbacks(self._update_callbacks[kind], _label(kind), entity)
+
+    async def _dispatch_delete(self, kind: str, entity: Any) -> None:
+        entity_id = _entity_id(entity)
+        # A debounced update still pending for this object must not land after the delete.
+        async with self._pending_dispatch_lock:
+            pending = self._pending_dispatches.pop((kind, entity_id), None)
+        if pending is not None:
+            pending.task.cancel()
+        await self._invoke_callbacks(self._delete_callbacks, "delete", kind, entity_id)
 
     async def _dispatch_parsed_event(self, parsed: StreamEvent) -> None:
         # DELETED carries the deleted object itself; CHILD_DELETED arrives on the parent's topic
         # and carries the deleted child (e.g. an indoor unit removed from a space). Either way the
         # payload is the object to drop. CREATED / CHILD_CREATED carry the new object and are
         # delivered as updates.
-        if parsed.notification_type in (NotificationType.DELETED, NotificationType.CHILD_DELETED):
-            await self._dispatch_delete(parsed)
-            return
-        if parsed.space is not None:
-            await self._dispatch_entity(
-                "space",
-                parsed.space,
-                self._space_callbacks,
-                "Error in space callback",
-            )
-        if parsed.indoor_unit is not None:
-            await self._dispatch_entity(
-                "indoor_unit",
-                parsed.indoor_unit,
-                self._idu_callbacks,
-                "Error in indoor unit callback",
-            )
-        if parsed.outdoor_unit is not None:
-            await self._dispatch_entity(
-                "outdoor_unit",
-                parsed.outdoor_unit,
-                self._odu_callbacks,
-                "Error in outdoor unit callback",
-            )
-        if parsed.controller is not None:
-            await self._dispatch_entity(
-                "controller",
-                parsed.controller,
-                self._ctrl_callbacks,
-                "Error in controller callback",
-            )
-        if parsed.qsm is not None:
-            await self._dispatch_entity(
-                "qsm",
-                parsed.qsm,
-                self._qsm_callbacks,
-                "Error in QSM callback",
-            )
-        if parsed.remote_sensor is not None:
-            await self._dispatch_entity(
-                "remote_sensor",
-                parsed.remote_sensor,
-                self._rs_callbacks,
-                "Error in remote sensor callback",
-            )
-        if parsed.controller_remote_sensor is not None:
-            await self._dispatch_entity(
-                "controller_remote_sensor",
-                parsed.controller_remote_sensor,
-                self._crs_callbacks,
-                "Error in controller remote sensor callback",
-            )
-        if parsed.software_update_info is not None:
-            await self._dispatch_entity(
-                "software_update_info",
-                parsed.software_update_info,
-                self._sui_callbacks,
-                "Error in software update info callback",
-            )
-        for kind, callbacks in (
-            ("comfort_setting", self._cs_callbacks),
-            ("schedule_day", self._day_callbacks),
-            ("schedule_week", self._week_callbacks),
-            ("location", self._loc_callbacks),
-        ):
+        deleted = parsed.notification_type in (
+            NotificationType.DELETED,
+            NotificationType.CHILD_DELETED,
+        )
+        dispatch = self._dispatch_delete if deleted else self._dispatch_update
+        for kind in _MODELS:
             entity = getattr(parsed, kind)
             if entity is not None:
-                await self._dispatch_entity(
-                    kind,
-                    entity,
-                    cast("Sequence[Callable[[Any], Awaitable[None] | None]]", callbacks),
-                    f"Error in {kind.replace('_', ' ')} callback",
-                )
+                await dispatch(kind, entity)
 
     async def _run_one_stream(self) -> None:
         """Run a single stream connection until it ends or errors."""
@@ -705,7 +591,7 @@ class NotifierStream:
                     answered = True
                     self._answered_at = time.monotonic()
                     self._stream_state = "connected"
-                    await self._notify_connected()
+                    await self._invoke_callbacks(self._connected_callbacks, "connected")
                 saw_event = False
                 reconnect = False
                 batch = response.event
@@ -747,17 +633,6 @@ class NotifierStream:
             if not timer.expired():
                 raise
             raise _ReconnectError(f"silent for {limit:.0f}s") from None
-
-    async def _notify_connected(self) -> None:
-        # Iterate a snapshot: a callback may unsubscribe itself (or others)
-        # while being dispatched.
-        for connected_cb in list(self._connected_callbacks):
-            try:
-                result = connected_cb()
-                if asyncio.iscoroutine(result):
-                    await result
-            except Exception:
-                logger.exception("Error in connected callback")
 
     def _handle_control_event(self, event: notifier.ControlEvent) -> bool:
         """Log a control event; True if it asks for a reconnect."""
@@ -948,11 +823,7 @@ class NotifierStream:
             self._stream_state = "stopped"
 
         if self._error is not None:
-            for cb in list(self._error_callbacks):
-                try:
-                    await _dispatch(cb, self._error)
-                except Exception:
-                    logger.exception("Error in error callback")
+            await self._invoke_callbacks(self._error_callbacks, "error", self._error)
             if not self._error_callbacks:
                 # Propagate to the task so the caller can observe it
                 raise self._error

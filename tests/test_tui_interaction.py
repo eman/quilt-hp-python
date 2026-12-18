@@ -111,7 +111,7 @@ async def test_a_dial_coming_back_online_clears_the_alert(tmp_path: Path, frozen
         snap = pilot.app.snapshot
         dial = next(c for c in snap.controllers if not c.is_online)
         fresh = replace(dial, state_updated_at=FROZEN_NOW - timedelta(seconds=5))
-        pilot.app._dispatch_ctrl(fresh)  # as the notifier stream would
+        pilot.app._dispatch_update("controller", fresh)  # as the notifier stream would
         await pilot.pause()
         assert "Primary Bedroom Dial offline" not in [a.title for a in home._alerts]
 
@@ -310,7 +310,7 @@ async def test_room_follows_live_updates_and_closes_when_removed(
         space = room.space
         assert space is not None
         cooler = replace(space, controls=replace(space.controls, cooling_setpoint_c=21.0))
-        pilot.app._dispatch_space(cooler)
+        pilot.app._dispatch_update("space", cooler)
         await pilot.pause()
         assert room.space is not None and room.space.controls.cooling_setpoint_c == 21.0
         pilot.app._dispatch_delete("space", space.id)
@@ -384,8 +384,8 @@ async def test_room_catches_up_after_help_closes(tmp_path: Path, frozen: Any) ->
         await _wait_for(pilot, lambda: isinstance(pilot.app.screen, HelpScreen))
         space = room.space
         assert space is not None
-        pilot.app._dispatch_space(
-            replace(space, controls=replace(space.controls, cooling_setpoint_c=21.0))
+        pilot.app._dispatch_update(
+            "space", replace(space, controls=replace(space.controls, cooling_setpoint_c=21.0))
         )  # arrives while Help is on top
         await pilot.press("escape")
         await _wait_for(pilot, lambda: pilot.app.screen is room)

@@ -81,14 +81,14 @@ def test_on_space_update_registers_callback() -> None:
     stream = _make_stream()
     cb = MagicMock()
     stream.on_space_update(cb)
-    assert cb in stream._space_callbacks
+    assert cb in stream._update_callbacks["space"]
 
 
 def test_on_indoor_unit_update_registers_callback() -> None:
     stream = _make_stream()
     cb = MagicMock()
     stream.on_indoor_unit_update(cb)
-    assert cb in stream._idu_callbacks
+    assert cb in stream._update_callbacks["indoor_unit"]
 
 
 def test_on_error_registers_callback() -> None:
