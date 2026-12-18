@@ -78,12 +78,10 @@ async def test_filestore_malformed_entry_and_clear_json_errors(tmp_path: Path) -
     path = tmp_path / "tokens.json"
     path.write_text(json.dumps({"user@example.com": "not-an-object"}))
 
-    with (
-        pytest.raises(QuiltAuthError, match="Malformed token entry"),
-        pytest.MonkeyPatch.context() as m,
-    ):
+    # Not an error, or logging in again could never replace it.
+    with pytest.MonkeyPatch.context() as m:
         m.setattr(store, "_token_path", lambda: path)
-        await store.load("user@example.com")
+        assert await store.load("user@example.com") is None
 
     # Corrupt JSON no longer raises: the file is quarantined and the store
     # starts empty, so the worst case is one re-login.

@@ -11,7 +11,7 @@ import inspect
 import time
 import weakref
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol, cast
 
@@ -110,6 +110,8 @@ class TokenRefreshContext:
     reason: TokenRefreshReason
     source: str
     attempt: int = 1
+    rejected_token: str | None = field(default=None, repr=False, compare=False)
+    """The IdToken the server rejected, if known. A secret: don't log it."""
 
 
 class RefreshFailureAction(StrEnum):

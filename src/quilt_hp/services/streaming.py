@@ -36,6 +36,7 @@ from quilt_hp.models.software_update import SoftwareUpdateInfo
 from quilt_hp.models.space import Space
 from quilt_hp.models.system import _SNAPSHOT_LISTS, Location, SystemSnapshot
 from quilt_hp.tokens import TokenRefreshContext, TokenRefreshReason, invoke_refresh_callback
+from quilt_hp.transport import sent_token
 
 logger = logging.getLogger(__name__)
 
@@ -270,6 +271,7 @@ class NotifierStream:
     _last_event_at: float | None = field(default=None, init=False)
     _stream_state: str = field(default="idle", init=False)
     _answered_at: float | None = field(default=None, init=False)
+    _sent_token: str | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         factory = cast(
@@ -300,7 +302,7 @@ class NotifierStream:
         """Create a NotifierStream with named parameters."""
         return cls(
             _channel=channel,
-            _topics=list(topics),
+            _topics=list(dict.fromkeys(topics)),
             _metadata_provider=metadata_provider,
             _authenticate=authenticate,
             _max_reconnects=max_reconnects,
@@ -433,7 +435,8 @@ class NotifierStream:
     async def subscribe(self, topics: list[str]) -> None:
         """Add more topics to the subscription (before or after start)."""
         async with self._subscription_lock:
-            self._topics.extend(topics)
+            # Each topic once, or it would survive an unsubscribe().
+            self._topics = list(dict.fromkeys([*self._topics, *topics]))
             # Before start, _topics alone is the source of truth: the initial
             # request snapshots it.  Queueing here as well would send the
             # topics twice on the first stream.
@@ -448,9 +451,7 @@ class NotifierStream:
             )
         )
         async with self._subscription_lock:
-            for t in topics:
-                if t in self._topics:
-                    self._topics.remove(t)
+            self._topics = [t for t in self._topics if t not in topics]
             if self._running:
                 await self._request_queue.put(req)
 
@@ -672,6 +673,7 @@ class NotifierStream:
     async def _run_one_stream(self) -> None:
         """Run a single stream connection until it ends or errors."""
         metadata = self._metadata_provider() if self._metadata_provider else None
+        self._sent_token = sent_token(metadata)
         async with self._subscription_lock:
             # Snapshot topics and queue together so reconnect queue swaps and
             # subscribe/unsubscribe calls cannot interleave between them.
@@ -839,6 +841,7 @@ class NotifierStream:
                             reason=TokenRefreshReason.STREAM_UNAUTHENTICATED,
                             source="streaming",
                             attempt=attempt + 1,
+                            rejected_token=self._sent_token,
                         )
                         await invoke_refresh_callback(self._authenticate, context)
                     except QuiltAuthError as refresh_exc:

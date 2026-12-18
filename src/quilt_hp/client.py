@@ -287,13 +287,15 @@ class QuiltClient:
 
         Single-flight: when several concurrent RPCs hit ``UNAUTHENTICATED``
         at once, only the first waiter performs the Cognito refresh; the
-        rest observe the already-updated token and return.
+        rest observe the already-updated token and return. So does a call
+        whose rejected token (``context.rejected_token``) was replaced before
+        its rejection arrived.
         """
         resolved_context = context or TokenRefreshContext(
             reason=TokenRefreshReason.EXPIRED_CACHED_TOKEN,
             source="client",
         )
-        token_before = self._token
+        token_before = resolved_context.rejected_token or self._token
         async with self._auth_lock:
             if self._token is not None and self._token != token_before:
                 logger.debug("Token already refreshed by a concurrent caller")
@@ -1246,6 +1248,7 @@ class QuiltClient:
         self._account = None
         self._actions = None
         self._self_test = None
+        self.invalidate_snapshot()  # or get_snapshot() would keep answering from the cache
 
     async def __aenter__(self) -> Self:
         return self

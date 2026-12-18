@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any, cast
 
 import grpc
@@ -36,6 +36,14 @@ def _resolve_token_provider(token_provider: TokenProviderLike) -> Callable[[], s
     if callable(token_provider):
         return token_provider
     return token_provider.get_current_token
+
+
+def sent_token(metadata: Iterable[tuple[str, str | bytes]] | None) -> str | None:
+    """The token in a call's metadata, if any."""
+    for key, value in metadata or ():
+        if key.lower() == "authorization" and isinstance(value, str):
+            return value
+    return None
 
 
 class _AuthInterceptor(
@@ -90,13 +98,15 @@ class _AuthInterceptor(
             wait_for_ready=client_call_details.wait_for_ready,
         )
 
-    async def _refresh(self) -> None:
+    async def _refresh(self, rejected: grpc.aio.ClientCallDetails) -> None:
+        """Refresh the token that the ``rejected`` call was sent with."""
         if self._refresh_callback is not None:
             await invoke_refresh_callback(
                 self._refresh_callback,
                 TokenRefreshContext(
                     reason=TokenRefreshReason.TRANSPORT_UNAUTHENTICATED,
                     source="transport",
+                    rejected_token=sent_token(rejected.metadata),
                 ),
             )
 
@@ -105,6 +115,7 @@ class _AuthInterceptor(
         continuation: Callable[..., Awaitable[object]],
         client_call_details: grpc.aio.ClientCallDetails,
         request: object,
+        rejected: grpc.aio.ClientCallDetails,
     ) -> object:
         """Refresh the token and retry a unary RPC once.
 
@@ -113,7 +124,7 @@ class _AuthInterceptor(
                 the token refresh, indicating the refresh token is also expired
                 or the credentials are otherwise invalid.
         """
-        await self._refresh()
+        await self._refresh(rejected)
         call = await continuation(self._patch(client_call_details, RPC_TIMEOUT_S), request)
         try:
             return await cast("Awaitable[object]", call)
@@ -137,14 +148,15 @@ class _AuthInterceptor(
         # RPC result (and any AioRpcError) surfaces when the call itself is
         # awaited.  The call must be awaited here for UNAUTHENTICATED retry
         # to work — returning the un-awaited call would make this dead code.
-        call = await continuation(self._patch(client_call_details, RPC_TIMEOUT_S), request)
+        sent = self._patch(client_call_details, RPC_TIMEOUT_S)
+        call = await continuation(sent, request)
         try:
             return await cast("Awaitable[object]", call)
         except grpc.aio.AioRpcError as exc:
             if exc.code() == grpc.StatusCode.UNAUTHENTICATED and self._refresh_callback:
                 logger.info("Retrying unary RPC after UNAUTHENTICATED response")
                 return await self._refresh_and_retry_unary(
-                    continuation, client_call_details, request
+                    continuation, client_call_details, request, sent
                 )
             raise
 
@@ -157,13 +169,14 @@ class _AuthInterceptor(
         client_call_details: grpc.aio.ClientCallDetails,
         request: object,
     ) -> object:
-        call = await continuation(self._patch(client_call_details), request)
+        sent = self._patch(client_call_details)
+        call = await continuation(sent, request)
         try:
             await cast("Any", call).wait_for_connection()
         except grpc.aio.AioRpcError as exc:
             if exc.code() == grpc.StatusCode.UNAUTHENTICATED and self._refresh_callback:
                 logger.info("Retrying streaming RPC setup after UNAUTHENTICATED response")
-                await self._refresh()
+                await self._refresh(sent)
                 retried = await continuation(self._patch(client_call_details), request)
                 try:
                     await cast("Any", retried).wait_for_connection()

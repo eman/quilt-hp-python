@@ -30,6 +30,19 @@
   `set_space_settings()`, `set_indoor_unit()` or `set_indoor_unit_settings()` wrote placeholders
   over the real values, such as the room's name. The client now fetches the missing block first; the
   `HomeDatastoreService` methods raise `ValueError`.
+- **A closed client no longer answers from its cache.** With `snapshot_ttl_s` set, `get_snapshot()`
+  kept returning the cached snapshot after `close()`; it now raises `QuiltError`.
+- **No second token refresh for a late rejection.** A call rejected with a token that had already been
+  replaced refreshed the new one again. `TokenRefreshContext.rejected_token` now says which token
+  was rejected.
+- **`unsubscribe()` removes a topic that was subscribed twice.** One copy stayed and came back on the
+  next reconnect.
+- **Signing in works with an `AWS_PROFILE` that doesn't exist.** It isn't needed and is now ignored;
+  it raised a botocore exception. An AWS config file that can't be parsed raises `QuiltAuthError`.
+- **CLI:** a token file that isn't UTF-8 is moved aside like any other corrupt one, and a malformed
+  entry, such as one with a non-numeric expiry, counts as not logged in. Both stopped every command,
+  `quilt login` included.
+- A custom token store that is empty and defines `__len__` is used; it was taken for no store at all.
 
 ### Added
 
