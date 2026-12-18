@@ -210,19 +210,77 @@ _BLOCK_FIELDS: dict[str, dict[str, tuple[str, ...]]] = {
         "controls": ("remote_sensor_mode", "unknown_remote_sensor_mode"),
         "state": (*_CONTROLLER_REPORT_FIELDS, "state_empty"),
         "relationships": ("space_id", "software_update_info_id", "firmware_update_info_id"),
+        "hosted_wifi_state": _CONTROLLER_WIFI_FIELDS,
+        "local_comms_health": _LOCAL_COMMS_FIELDS,
     },
     "quilt_smart_modules": {
         "controls": ("led_color_code",),
         "relationships": ("software_update_info_id", "firmware_update_info_id"),
+        "local_comms_health": _LOCAL_COMMS_FIELDS,
     },
     "remote_sensors": {
         "controls": ("control_mode", "unknown_control_mode"),
+        "state": _SENSOR_REPORT_FIELDS,
         "relationships": ("indoor_unit_id",),
     },
     "controller_remote_sensors": {
         "controls": ("control_mode", "unknown_control_mode"),
+        "state": _SENSOR_REPORT_FIELDS,
         "relationships": ("controller_id",),
     },
+}
+
+_HARDWARE_FIELDS = ("model_sku", "serial_number", "firmware_version", "manufactured_at")
+
+# Fields that are None when an update doesn't have them, and then keep their value: blocks that
+# parse to None, the dates of other blocks, and what only a full snapshot has (hardware).
+_KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
+    "spaces": (
+        "occupancy",
+        "created_at",
+        "controls_written_at",
+        "controls_updated_at",
+        "settings_written_at",
+    ),
+    "indoor_units": (
+        "hvac_inputs",
+        "conditions",
+        "commands",
+        "performance_data",
+        "performance_metrics",
+        "presence",
+        "occupancy",
+        "climate",
+        "test_state",
+        *_HARDWARE_FIELDS,
+        "unit_serial_number",
+        "smart_module_serial_number",
+        "created_at",
+        "controls_written_at",
+        "controls_updated_at",
+        "settings_written_at",
+    ),
+    "outdoor_units": ("performance_data", *_HARDWARE_FIELDS, "port_count", "created_at"),
+    "controllers": (
+        "ap_wifi",
+        "p2p_wifi",
+        *_HARDWARE_FIELDS,
+        "created_at",
+        "controls_written_at",
+        "controls_updated_at",
+        "settings_written_at",
+    ),
+    "quilt_smart_modules": (
+        "sensors",
+        "hosted_wifi",
+        "ap_wifi",
+        "p2p_wifi",
+        "created_at",
+        "controls_written_at",
+        "controls_updated_at",
+    ),
+    "remote_sensors": ("mac",),
+    "controller_remote_sensors": ("mac",),
 }
 
 
@@ -278,14 +336,19 @@ def _newer_parts(kind: str, previous: object, current: object) -> dict[str, Any]
     return kept
 
 
-def _parts_to_keep(kind: str, previous: Any, update: Any) -> dict[str, Any]:
-    """What a merge of ``update`` keeps of ``previous``: newer parts, and blocks not sent."""
-    kept = _newer_parts(kind, previous, update)
-    for block in update.missing_blocks:
-        kept.update({name: getattr(previous, name) for name in _BLOCK_FIELDS[kind][block]})
-    if update.missing_blocks:
-        kept["missing_blocks"] = update.missing_blocks & previous.missing_blocks
-    return kept
+def _merged[T](kind: str, previous: T, update: T) -> T:
+    """``update`` with what it lacks, or has an older version of, taken from ``previous``."""
+    old, new = cast("Any", previous), cast("Any", update)
+    kept = _newer_parts(kind, old, new)
+    names = [name for name in _KEPT_IF_NONE[kind] if getattr(new, name) is None]
+    for block in new.missing_blocks:
+        names += _BLOCK_FIELDS[kind][block]
+    if not getattr(new, "system_id", True):
+        names.append("system_id")
+    kept.update({name: getattr(old, name) for name in names})
+    if new.missing_blocks:
+        kept["missing_blocks"] = new.missing_blocks & old.missing_blocks
+    return cast("T", replace(new, **kept)) if kept else update
 
 
 @dataclass(slots=True)
@@ -324,21 +387,6 @@ class SystemInfo:
     id: str
     name: str
     timezone: str
-
-
-# Fields that only come from the full snapshot (hardware records, creation times); stream diffs
-# lack them, so apply_* keeps the known value.
-_CARRIED_FIELDS = (
-    "unit_serial_number",
-    "smart_module_serial_number",
-    "manufactured_at",
-    "created_at",
-    "port_count",
-    "hosted_wifi",
-    "controls_written_at",
-    "controls_updated_at",
-    "settings_written_at",
-)
 
 
 @dataclass(slots=True, weakref_slot=True)
@@ -515,330 +563,80 @@ class SystemSnapshot:
         for space in self.spaces:
             self.enrich_space(space)
 
-    def apply_space(self, space: Space) -> Space:
-        """Enrich and patch a stream-updated Space into the snapshot.
+    def _apply[T](self, kind: str, entity: T) -> T:
+        """Merge (or add) an update; returns the object as the snapshot now has it.
 
-        Resolves comfort-setting type (needed for is_away / is_off) then
-        merges the diff into the existing Space, preserving sub-messages that
-        were absent from the sparse proto diff.  Returns the merged space.
-
-        Stream diffs are sparse: the sub-messages one leaves out are in ``missing_blocks``, and
-        the existing ones are kept in their place.
+        Devices, sensors and rooms are merged: blocks the update leaves out, or has an older
+        version of, keep their value. Other objects are sent whole, so they are replaced,
+        unless the update is an older copy.
         """
-        if self._is_removed("space", space.id):
-            return space
-        self.enrich_space(space)
-        for i, s in enumerate(self.spaces):
-            if s.id == space.id:
-                updates = _parts_to_keep("spaces", s, space)
-                if not space.system_id and s.system_id:
-                    updates["system_id"] = s.system_id
-                if space.occupancy is None and s.occupancy is not None:
-                    updates["occupancy"] = s.occupancy
-                if space.created_at is None and s.created_at is not None:
-                    updates["created_at"] = s.created_at
-                for name in ("controls_written_at", "controls_updated_at", "settings_written_at"):
-                    if getattr(space, name) is None:
-                        updates[name] = getattr(s, name)
-                if updates:
-                    space = replace(space, **updates)
-                self.spaces[i] = space
-                return space
-        self.spaces.append(space)
-        return space
-
-    def apply_indoor_unit(self, idu: IndoorUnit) -> IndoorUnit:
-        """Patch a stream-updated IndoorUnit into the snapshot.
-
-        Stream protos are partial — ``qsm_id``, ``outdoor_unit_id``, the
-        ``hvac_inputs``/``conditions`` sub-messages, and the ``state``
-        sub-message may all be absent in a diff. Preserve existing values so
-        stream updates don't erase them.
-
-        In particular, a controls-only diff (e.g. LED toggle) omits ``state``,
-        which would make ``state.updated_at=None`` and therefore
-        ``is_online=False``, causing ``led_on`` and
-        ``effective_occupancy_state`` to report stale data.
-
-        Hardware info (``model_sku``, ``serial_number``, ``firmware_version``)
-        is only populated at initial snapshot load from ``indoor_unit_hardware``
-        and is never present in stream diffs, so preserve it.
-
-        An update can also arrive late, after a fetch that already returned a later report.
-        Each report older than the existing one (by ``updated_at``) is ignored.
-        """
-        if self._is_removed("indoor_unit", idu.id):
-            return idu
-        for i, u in enumerate(self.indoor_units):
-            if u.id == idu.id:
-                updates = _parts_to_keep("indoor_units", u, idu)
-                if not idu.system_id and u.system_id:
-                    updates["system_id"] = u.system_id
-                if idu.hvac_inputs is None and u.hvac_inputs is not None:
-                    updates["hvac_inputs"] = u.hvac_inputs
-                if idu.conditions is None and u.conditions is not None:
-                    updates["conditions"] = u.conditions
-                if idu.commands is None and u.commands is not None:
-                    updates["commands"] = u.commands
-                # | None sub-messages: absent from diff → parsed as None;
-                # preserve existing data
-                if idu.performance_data is None and u.performance_data is not None:
-                    updates["performance_data"] = u.performance_data
-                if idu.performance_metrics is None and u.performance_metrics is not None:
-                    updates["performance_metrics"] = u.performance_metrics
-                if idu.presence is None and u.presence is not None:
-                    updates["presence"] = u.presence
-                if idu.occupancy is None and u.occupancy is not None:
-                    updates["occupancy"] = u.occupancy
-                if idu.climate is None and u.climate is not None:
-                    updates["climate"] = u.climate
-                if idu.test_state is None and u.test_state is not None:
-                    updates["test_state"] = u.test_state
-                # Preserve hardware info — stream diffs are parsed without a
-                # hw_map, so each field is absent (None) in a diff. Preserve
-                # them independently: model_sku can be absent while serial or
-                # firmware are present (real IDUs report model_sku="N/A").
-                if idu.model_sku is None and u.model_sku is not None:
-                    updates["model_sku"] = u.model_sku
-                if idu.serial_number is None and u.serial_number is not None:
-                    updates["serial_number"] = u.serial_number
-                if idu.firmware_version is None and u.firmware_version is not None:
-                    updates["firmware_version"] = u.firmware_version
-                for name in _CARRIED_FIELDS:
-                    if getattr(idu, name, None) is None and getattr(u, name, None) is not None:
-                        updates[name] = getattr(u, name)
-                if updates:
-                    idu = replace(idu, **updates)
-                self.indoor_units[i] = idu
-                return idu
-        self.indoor_units.append(idu)
-        return idu
-
-    def apply_outdoor_unit(self, odu: OutdoorUnit) -> OutdoorUnit:
-        """Patch a stream-updated OutdoorUnit into the snapshot.
-
-        Stream diffs may omit ``state`` (only performance_data changed) or
-        lack hardware info (no hw_map available at parse time). Preserve any
-        existing non-default values so partial updates don't erase them.
-        """
-        if self._is_removed("outdoor_unit", odu.id):
-            return odu
-        for i, u in enumerate(self.outdoor_units):
-            if u.id == odu.id:
-                updates = _parts_to_keep("outdoor_units", u, odu)
-                if not odu.system_id and u.system_id:
-                    updates["system_id"] = u.system_id
-                # Preserve compressor telemetry when the diff omits it
-                if odu.performance_data is None and u.performance_data is not None:
-                    updates["performance_data"] = u.performance_data
-                # Preserve hardware info — stream diffs are parsed without a
-                # hw_map, so each field is absent (None) in a diff. Preserve
-                # them independently: model_sku may be absent while serial or
-                # firmware are present.
-                if odu.model_sku is None and u.model_sku is not None:
-                    updates["model_sku"] = u.model_sku
-                if odu.serial_number is None and u.serial_number is not None:
-                    updates["serial_number"] = u.serial_number
-                if odu.firmware_version is None and u.firmware_version is not None:
-                    updates["firmware_version"] = u.firmware_version
-                for name in _CARRIED_FIELDS:
-                    if getattr(odu, name, None) is None and getattr(u, name, None) is not None:
-                        updates[name] = getattr(u, name)
-                if updates:
-                    odu = replace(odu, **updates)
-                self.outdoor_units[i] = odu
-                return odu
-        self.outdoor_units.append(odu)
-        return odu
-
-    def apply_controller(self, ctrl: Controller) -> Controller:
-        """Patch a stream-updated Controller into the snapshot.
-
-        Stream diffs are sparse — a temperature state diff omits settings (name)
-        and hosted_wifi_state.  Preserve existing non-empty values.
-        Hardware info (serial, model_sku, firmware_version) is only populated at
-        initial snapshot load and is never in stream diffs; always preserve it.
-        Telemetry older than the existing (by ``state_updated_at``) is ignored.
-        """
-        if self._is_removed("controller", ctrl.id):
-            return ctrl
-        for i, c in enumerate(self.controllers):
-            if c.id == ctrl.id:
-                updates = _parts_to_keep("controllers", c, ctrl)
-                if not ctrl.system_id and c.system_id:
-                    updates["system_id"] = c.system_id
-                # An empty state is not a missing one: the Dial went offline, so its old readings
-                # and timestamp go.
-                if ctrl.hosted_wifi is None and ctrl.wifi_last_seen is None:
-                    # hosted_wifi_state absent from the diff
-                    for name in _CONTROLLER_WIFI_FIELDS:
-                        updates[name] = getattr(c, name)
-                if ctrl.ap_wifi is None and c.ap_wifi is not None:
-                    updates["ap_wifi"] = c.ap_wifi
-                if ctrl.p2p_wifi is None and c.p2p_wifi is not None:
-                    updates["p2p_wifi"] = c.p2p_wifi
-                for name in _CARRIED_FIELDS:
-                    if getattr(ctrl, name, None) is None and getattr(c, name, None) is not None:
-                        updates[name] = getattr(c, name)
-                if ctrl.local_comms_visible_devices is None:
-                    # local_comms_health absent from the diff: keep the whole report
-                    for name in _LOCAL_COMMS_FIELDS:
-                        updates[name] = getattr(c, name)
-                # Hardware fields are never in stream diffs — always preserve
-                # from snapshot. Preserve each independently: model_sku may be
-                # absent while serial or firmware are present.
-                if ctrl.serial_number is None and c.serial_number is not None:
-                    updates["serial_number"] = c.serial_number
-                if ctrl.model_sku is None and c.model_sku is not None:
-                    updates["model_sku"] = c.model_sku
-                if ctrl.firmware_version is None and c.firmware_version is not None:
-                    updates["firmware_version"] = c.firmware_version
-                if updates:
-                    ctrl = replace(ctrl, **updates)
-                self.controllers[i] = ctrl
-                return ctrl
-        self.controllers.append(ctrl)
-        return ctrl
-
-    def apply_qsm(self, qsm: QuiltSmartModule) -> QuiltSmartModule:
-        """Patch a stream-updated QuiltSmartModule into the snapshot.
-
-        Stream diffs are sparse — a controls diff omits state (sensors) and wifi
-        state sub-messages.  Preserve existing non-None values.
-        """
-        if self._is_removed("qsm", qsm.id):
-            return qsm
-        for i, q in enumerate(self.quilt_smart_modules):
-            if q.id == qsm.id:
-                updates = _parts_to_keep("quilt_smart_modules", q, qsm)
-                if not qsm.system_id and q.system_id:
-                    updates["system_id"] = q.system_id
-                if qsm.sensors is None and q.sensors is not None:
-                    updates["sensors"] = q.sensors
-                if qsm.hosted_wifi is None and q.hosted_wifi is not None:
-                    updates["hosted_wifi"] = q.hosted_wifi
-                if qsm.ap_wifi is None and q.ap_wifi is not None:
-                    updates["ap_wifi"] = q.ap_wifi
-                if qsm.p2p_wifi is None and q.p2p_wifi is not None:
-                    updates["p2p_wifi"] = q.p2p_wifi
-                if qsm.local_comms_visible_devices is None:
-                    # local_comms_health absent from the diff: keep the whole report
-                    for name in _LOCAL_COMMS_FIELDS:
-                        updates[name] = getattr(q, name)
-                if qsm.created_at is None and q.created_at is not None:
-                    updates["created_at"] = q.created_at
-                for name in ("controls_written_at", "controls_updated_at"):
-                    if getattr(qsm, name) is None:
-                        updates[name] = getattr(q, name)
-                if updates:
-                    qsm = replace(qsm, **updates)
-                self.quilt_smart_modules[i] = qsm
-                return qsm
-        self.quilt_smart_modules.append(qsm)
-        return qsm
-
-    def apply_remote_sensor(self, rs: RemoteSensor) -> RemoteSensor:
-        """Patch a stream-updated RemoteSensor into the snapshot.
-
-        Stream diffs are sparse — a state-only diff (temperature/humidity update)
-        omits controls, leaving control_mode=UNSPECIFIED. A controls-only diff
-        omits state, zeroing all sensor readings. Preserve existing non-None
-        values.
-        """
-        if self._is_removed("remote_sensor", rs.id):
-            return rs
-        for i, r in enumerate(self.remote_sensors):
-            if r.id == rs.id:
-                updates = _parts_to_keep("remote_sensors", r, rs)
-                if rs.mac is None and r.mac is not None:
-                    updates["mac"] = r.mac
-                # state absent: all sensor readings become None
-                if rs.ambient_temperature_c is None and r.ambient_temperature_c is not None:
-                    updates["ambient_temperature_c"] = r.ambient_temperature_c
-                if rs.humidity_percent is None and r.humidity_percent is not None:
-                    updates["humidity_percent"] = r.humidity_percent
-                if rs.battery_level_percent is None and r.battery_level_percent is not None:
-                    updates["battery_level_percent"] = r.battery_level_percent
-                if rs.signal_level_dbm is None and r.signal_level_dbm is not None:
-                    updates["signal_level_dbm"] = r.signal_level_dbm
-                if rs.ambient_temperature_c is None:
-                    # Only when state was absent: these describe the reading beside them,
-                    # so a new reading without them must not take the old one's.
-                    updates["measurement_changed_at"] = r.measurement_changed_at
-                    updates["sequence_number"] = r.sequence_number
-                    updates["updated_at"] = r.updated_at
-                if updates:
-                    rs = replace(rs, **updates)
-                self.remote_sensors[i] = rs
-                return rs
-        self.remote_sensors.append(rs)
-        return rs
-
-    def apply_controller_remote_sensor(
-        self, crs: ControllerRemoteSensor
-    ) -> ControllerRemoteSensor:
-        """Patch a stream-updated ControllerRemoteSensor into the snapshot."""
-        if self._is_removed("controller_remote_sensor", crs.id):
-            return crs
-        for i, r in enumerate(self.controller_remote_sensors):
-            if r.id == crs.id:
-                updates = _parts_to_keep("controller_remote_sensors", r, crs)
-                if crs.mac is None and r.mac is not None:
-                    updates["mac"] = r.mac
-                if crs.ambient_temperature_c is None and r.ambient_temperature_c is not None:
-                    updates["ambient_temperature_c"] = r.ambient_temperature_c
-                if crs.humidity_percent is None and r.humidity_percent is not None:
-                    updates["humidity_percent"] = r.humidity_percent
-                if crs.battery_level_percent is None and r.battery_level_percent is not None:
-                    updates["battery_level_percent"] = r.battery_level_percent
-                if crs.signal_level_dbm is None and r.signal_level_dbm is not None:
-                    updates["signal_level_dbm"] = r.signal_level_dbm
-                if crs.ambient_temperature_c is None:
-                    # Only when state was absent: these describe the reading beside them,
-                    # so a new reading without them must not take the old one's.
-                    updates["measurement_changed_at"] = r.measurement_changed_at
-                    updates["sequence_number"] = r.sequence_number
-                    updates["updated_at"] = r.updated_at
-                if updates:
-                    crs = replace(crs, **updates)
-                self.controller_remote_sensors[i] = crs
-                return crs
-        self.controller_remote_sensors.append(crs)
-        return crs
-
-    def apply_software_update_info(self, sui: SoftwareUpdateInfo) -> SoftwareUpdateInfo:
-        """Patch a stream-updated SoftwareUpdateInfo into the snapshot.
-
-        Update records are replaced wholesale: an all-empty/zero record is a
-        legitimate state ("no update pending"), so there is no absence
-        sentinel to preserve against. An older record is ignored.
-        """
-        if self._is_removed("software_update_info", sui.id):
-            return sui
-        for i, existing in enumerate(self.software_update_infos):
-            if existing.id == sui.id:
-                newer = _newer_parts("software_update_infos", existing, sui)
-                sui = replace(sui, **newer) if newer else sui
-                self.software_update_infos[i] = sui
-                return sui
-        self.software_update_infos.append(sui)
-        return sui
-
-    def _apply_whole[T](self, kind: str, entity: T) -> T:
-        """Replace (or add) an object the stream sends whole; an older copy is ignored."""
         entity_id = cast("Any", entity).id
         if self._is_removed(kind, entity_id):
             return entity
         attr = _SNAPSHOT_LISTS[kind]
         items: list[T] = getattr(self, attr)
         for i, existing in enumerate(items):
-            if cast("Any", existing).id == entity_id:
-                if _newer_parts(attr, existing, entity):
-                    return existing
-                items[i] = entity
-                return entity
+            if cast("Any", existing).id != entity_id:
+                continue
+            if attr in _BLOCK_FIELDS:
+                entity = _merged(attr, existing, entity)
+            elif _newer_parts(attr, existing, entity):
+                return existing
+            items[i] = entity
+            return entity
         items.append(entity)
         return entity
+
+    def apply_space(self, space: Space) -> Space:
+        """Merge a stream-updated Space into the snapshot and return the merged room.
+
+        Also resolves its comfort-setting type, which ``is_away`` and ``is_off`` need.
+        """
+        if not self._is_removed("space", space.id):
+            self.enrich_space(space)
+        return self._apply("space", space)
+
+    def apply_indoor_unit(self, idu: IndoorUnit) -> IndoorUnit:
+        """Merge a stream-updated IndoorUnit into the snapshot and return the merged unit.
+
+        Hardware info only comes with a full snapshot, so it is kept. An update can also arrive
+        late, after a fetch that returned a later report: each report older than the existing
+        one (by its ``updated_at``) is ignored.
+        """
+        return self._apply("indoor_unit", idu)
+
+    def apply_outdoor_unit(self, odu: OutdoorUnit) -> OutdoorUnit:
+        """Merge a stream-updated OutdoorUnit into the snapshot and return the merged unit."""
+        return self._apply("outdoor_unit", odu)
+
+    def apply_controller(self, ctrl: Controller) -> Controller:
+        """Merge a stream-updated Controller into the snapshot and return the merged Dial.
+
+        A ``state`` that was sent empty is not a missing one: the Dial went offline, so its old
+        readings and timestamp go.
+        """
+        return self._apply("controller", ctrl)
+
+    def apply_qsm(self, qsm: QuiltSmartModule) -> QuiltSmartModule:
+        """Merge a stream-updated QuiltSmartModule into the snapshot and return the result."""
+        return self._apply("qsm", qsm)
+
+    def apply_remote_sensor(self, rs: RemoteSensor) -> RemoteSensor:
+        """Merge a stream-updated RemoteSensor into the snapshot and return the result."""
+        return self._apply("remote_sensor", rs)
+
+    def apply_controller_remote_sensor(
+        self, crs: ControllerRemoteSensor
+    ) -> ControllerRemoteSensor:
+        """Merge a stream-updated ControllerRemoteSensor into the snapshot and return it."""
+        return self._apply("controller_remote_sensor", crs)
+
+    def apply_software_update_info(self, sui: SoftwareUpdateInfo) -> SoftwareUpdateInfo:
+        """Patch a stream-updated SoftwareUpdateInfo (sent whole) into the snapshot.
+
+        An all-empty record is a real state: no update pending.
+        """
+        return self._apply("software_update_info", sui)
 
     def apply_comfort_setting(self, setting: ComfortSetting) -> ComfortSetting:
         """Patch a stream-updated comfort preset into the snapshot.
@@ -846,22 +644,22 @@ class SystemSnapshot:
         The stream sends presets whole, so the preset is replaced; an older copy is ignored.
         Rooms are re-enriched, since ``Space.active_comfort_setting_type`` comes from presets.
         """
-        result = self._apply_whole("comfort_setting", setting)
+        result = self._apply("comfort_setting", setting)
         for space in self.spaces:
             self.enrich_space(space)
         return result
 
     def apply_schedule_day(self, day: ScheduleDay) -> ScheduleDay:
         """Patch a stream-updated schedule day (sent whole) into the snapshot."""
-        return self._apply_whole("schedule_day", day)
+        return self._apply("schedule_day", day)
 
     def apply_schedule_week(self, week: ScheduleWeek) -> ScheduleWeek:
         """Patch a stream-updated schedule week (sent whole) into the snapshot."""
-        return self._apply_whole("schedule_week", week)
+        return self._apply("schedule_week", week)
 
     def apply_location(self, location: Location) -> Location:
         """Patch a stream-updated location (sent whole), e.g. schedules paused or resumed."""
-        result = self._apply_whole("location", location)
+        result = self._apply("location", location)
         if self.locations:
             self.timezone = self.locations[0].timezone
         return result

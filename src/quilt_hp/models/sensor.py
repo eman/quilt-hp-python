@@ -102,8 +102,9 @@ class RemoteSensor:
     updated_at: datetime | None = None
     """When the readings were last published (``RemoteSensorState.updated_ts``)."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
-    """Which of ``controls`` and ``relationships`` the server's message left out, as a partial stream
-    update does. The fields they hold are then placeholders, not values."""
+    """The blocks the server's message left out, as a partial stream update does, of:
+    ``state``, ``controls``, ``relationships``.
+    The fields they hold are then placeholders, not values."""
 
     @classmethod
     def from_proto(cls, proto: object) -> RemoteSensor:
@@ -123,7 +124,7 @@ class RemoteSensor:
             measurement_changed_at=st.measurement_changed_at,
             sequence_number=st.sequence_number,
             updated_at=st.updated_at,
-            missing_blocks=missing_blocks(proto, "controls", "relationships"),
+            missing_blocks=missing_blocks(proto, "state", "controls", "relationships"),
         )
 
 
@@ -156,8 +157,9 @@ class ControllerRemoteSensor:
     updated_at: datetime | None = None
     """When the readings were last published (``RemoteSensorState.updated_ts``)."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
-    """Which of ``controls`` and ``relationships`` the server's message left out, as a partial stream
-    update does. The fields they hold are then placeholders, not values."""
+    """The blocks the server's message left out, as a partial stream update does, of:
+    ``state``, ``controls``, ``relationships``.
+    The fields they hold are then placeholders, not values."""
 
     @classmethod
     def from_proto(cls, proto: object) -> ControllerRemoteSensor:
@@ -177,5 +179,5 @@ class ControllerRemoteSensor:
             measurement_changed_at=st.measurement_changed_at,
             sequence_number=st.sequence_number,
             updated_at=st.updated_at,
-            missing_blocks=missing_blocks(proto, "controls", "relationships"),
+            missing_blocks=missing_blocks(proto, "state", "controls", "relationships"),
         )

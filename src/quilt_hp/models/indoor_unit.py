@@ -394,8 +394,9 @@ class IndoorUnit:
     settings_written_at: datetime | None = None
     """``header.updated_ts`` of the last update with settings."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
-    """Which of ``settings``, ``controls``, ``state`` and ``relationships`` the server's message left out, as a partial stream
-    update does. The fields they hold are then placeholders, not values."""
+    """The blocks the server's message left out, as a partial stream update does, of:
+    ``settings``, ``controls``, ``state``, ``relationships``.
+    The fields they hold are then placeholders, not values."""
 
     @property
     def dew_point_c(self) -> float | None:

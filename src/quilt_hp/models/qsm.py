@@ -166,8 +166,9 @@ class QuiltSmartModule:
     controls_updated_at: datetime | None = None
     """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
-    """Which of ``controls`` and ``relationships`` the server's message left out, as a partial stream
-    update does. The fields they hold are then placeholders, not values."""
+    """The blocks the server's message left out, as a partial stream update does, of:
+    ``controls``, ``relationships``, ``local_comms_health``.
+    The fields they hold are then placeholders, not values."""
 
     @property
     def controls_absent(self) -> bool:
@@ -239,5 +240,7 @@ class QuiltSmartModule:
             ),
             local_comms_last_session_change=local_comms_last_session_change(lc),
             local_comms_updated_at=timestamp_or_none(getattr(lc, "updated_ts", None)),
-            missing_blocks=missing_blocks(proto, "controls", "relationships"),
+            missing_blocks=missing_blocks(
+                proto, "controls", "relationships", "local_comms_health"
+            ),
         )
