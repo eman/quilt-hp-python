@@ -52,6 +52,7 @@ async def test_hds_success_paths(monkeypatch: pytest.MonkeyPatch) -> None:
 
     space = SimpleNamespace(
         id="space-1",
+        missing_blocks=frozenset(),
         system_id="sys-1",
         controls=SimpleNamespace(
             hvac_mode=HVACMode.HEAT,
@@ -77,6 +78,7 @@ async def test_hds_success_paths(monkeypatch: pytest.MonkeyPatch) -> None:
 
     idu = SimpleNamespace(
         id="idu-1",
+        missing_blocks=frozenset(),
         system_id="sys-1",
         controls=SimpleNamespace(
             fan_speed=SimpleNamespace(to_wire=lambda: (1, 20)),
@@ -154,6 +156,7 @@ async def test_hds_error_paths(monkeypatch: pytest.MonkeyPatch) -> None:
 
     space = SimpleNamespace(
         id="space-1",
+        missing_blocks=frozenset(),
         system_id="sys-1",
         controls=SimpleNamespace(
             hvac_mode=HVACMode.HEAT,

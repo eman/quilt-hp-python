@@ -163,10 +163,13 @@ async def test_client_wrapper_methods_and_context_manager(monkeypatch: pytest.Mo
     client = QuiltClient("user@example.com")
     await client.login()
 
+    def _item(item_id: str) -> SimpleNamespace:
+        return SimpleNamespace(id=item_id, missing_blocks=frozenset())
+
     snap = _FakeSnapshot(
-        spaces=[SimpleNamespace(id="space-1"), SimpleNamespace(id="space-2")],
+        spaces=[_item("space-1"), _item("space-2")],
         rooms=[SimpleNamespace(id="space-1"), SimpleNamespace(id="space-2")],
-        indoor_units=[SimpleNamespace(id="idu-1"), SimpleNamespace(id="idu-2")],
+        indoor_units=[_item("idu-1"), _item("idu-2")],
         comfort_settings=[SimpleNamespace(id="comfort-1"), SimpleNamespace(id="comfort-2")],
     )
     client._hds = MagicMock(

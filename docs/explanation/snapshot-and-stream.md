@@ -60,12 +60,14 @@ The `apply_*` family of methods (`apply_space`, `apply_indoor_unit`, `apply_outd
 
 For `apply_space()`, the logic is approximately:
 
-1. If the diff's `controls` sub-message is absent (detected by `hvac_mode == UNSPECIFIED`), preserve the snapshot's existing `controls`.
-2. If the diff's `controls` is present, use it (it contains the new full controls state for this space).
+1. If the diff left out its `controls` sub-message, keep the snapshot's existing `controls`.
+2. If the diff has `controls`, use them (they are the full new controls for this space).
 3. Apply the same logic for `state`, `settings`, and other sub-messages.
 4. After merging, call `enrich_space()` to resolve `active_comfort_setting_type` from the snapshot's comfort-setting list.
 
-The `UNSPECIFIED` sentinel detection is necessary because proto3 has no way to distinguish "field was explicitly set to its default value" from "field was absent". The library uses domain knowledge: a real space always has a non-UNSPECIFIED hvac_mode, so `UNSPECIFIED` reliably signals absence.
+Proto3 does record whether a sub-message was sent. The models keep that in `missing_blocks`: for a diff with only a temperature it is `{"settings", "controls", "relationships"}`. So an absent block is never confused with one whose values happen to be empty. Optional sub-messages, such as `occupancy`, are `None` when absent instead.
+
+The same record protects writes. A write replaces a whole block, so writing back the placeholders of a missing one would erase the real values. If you pass a raw stream object to a client method such as `set_space()`, it first fetches the block it needs.
 
 Step 4, `enrich_space()`, is also important. Stream diffs do not carry comfort-setting metadata (the full `ComfortSetting` object). Without enrichment, `space.is_away` and `space.is_off` would not work correctly on stream-updated spaces because those properties depend on the `active_comfort_setting_type` resolved from the snapshot's comfort-setting list.
 

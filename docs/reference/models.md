@@ -231,6 +231,7 @@ class Space:
     state: SpaceState
     active_comfort_setting_type: ComfortSettingType | None  # resolved from controls.comfort_setting_id
     occupancy: SpaceOccupancy | None  # room auto-away decision; see SpaceOccupancy
+    missing_blocks: frozenset[str]  # blocks the message left out, e.g. {"settings", "controls"}
 ```
 
 A single room or floor zone. `parent_space_id is None` for floor-level spaces; leaf rooms always have a parent.
@@ -238,6 +239,11 @@ A single room or floor zone. `parent_space_id is None` for floor-level spaces; l
 `space.occupancy_state` is the room's auto-away decision (`OccupancyState.DETECTED` /
 `UNDETECTED`), the value its away/return setback acts on, or `None` when the server hasn't
 evaluated the space (the home's root space, or a room whose radar isn't reporting).
+
+`missing_blocks` names the sub-messages the server's message left out: `settings`, `controls`,
+`state` or `relationships`. An object from a stream callback usually lacks some, and the fields they
+hold are then placeholders; one merged by `apply_space()` has them filled in. The other device and
+sensor models have it too.
 
 #### `SpaceOccupancy`
 
@@ -331,6 +337,7 @@ class IndoorUnit:
     created_at: datetime | None  # when the unit was added to the system
     controls_written_at: datetime | None     # server date of the last update with controls
     settings_written_at: datetime | None     # server date of the last update with settings
+    missing_blocks: frozenset[str]           # blocks the message left out (see Space)
     controls_updated_at: datetime | None     # date of the last controls change, by its author's clock
 ```
 
@@ -573,6 +580,7 @@ class Controller:
     state_empty: bool                        # the server sent an empty state: the Dial is offline
     controls_written_at: datetime | None     # server date of the last update with controls
     settings_written_at: datetime | None     # server date of the last update with settings
+    missing_blocks: frozenset[str]           # blocks the message left out (see Space)
     controls_updated_at: datetime | None     # date of the last controls change, by its author's clock
 ```
 

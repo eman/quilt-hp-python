@@ -25,6 +25,23 @@
   cooling is kept 2.5 °C above it.
 - **CLI and TUI:** a mistyped `--home` or `--email` is no longer saved and used by later commands.
   They are remembered once they have worked, and `quilt login --home` reports an unknown home.
+- **Changing a partial object no longer erases settings.** An object taken straight from a stream
+  callback lacks the blocks that update left out. Passing it to `set_space()`,
+  `set_space_settings()`, `set_indoor_unit()` or `set_indoor_unit_settings()` wrote placeholders
+  over the real values, such as the room's name. The client now fetches the missing block first; the
+  `HomeDatastoreService` methods raise `ValueError`.
+
+### Added
+
+- `missing_blocks` on `Space`, `IndoorUnit`, `OutdoorUnit`, `Controller`, `QuiltSmartModule`,
+  `RemoteSensor` and `ControllerRemoteSensor`: the blocks the server's message left out.
+
+### Changed
+
+- `SystemSnapshot.apply_*` keeps an existing block only when the update left it out
+  (`missing_blocks`), instead of guessing from empty values. A block that was sent is taken as it
+  is, so a value that was cleared is now cleared in the snapshot too.
+- `QuiltSmartModule.controls_absent` is now a read-only property.
 
 ## [0.7.4] - 2026-12-18
 

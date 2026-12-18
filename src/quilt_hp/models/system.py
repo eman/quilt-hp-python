@@ -16,11 +16,6 @@ from quilt_hp.models.diagnostics import (
 )
 from quilt_hp.models.enums import (
     ComfortSettingType,
-    HVACMode,
-    HVACState,
-    LightState,
-    LouverMode,
-    RemoteSensorControlMode,
 )
 from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.outdoor_unit import OutdoorUnit
@@ -185,6 +180,52 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
 }
 
 
+# The fields each block holds, for the blocks whose absence only ``missing_blocks`` shows. (The
+# others parse to None.)
+_BLOCK_FIELDS: dict[str, dict[str, tuple[str, ...]]] = {
+    "spaces": {
+        "settings": ("settings", "name"),
+        "controls": ("controls", "active_comfort_setting_type"),
+        "state": ("state",),
+        "relationships": ("parent_space_id",),
+    },
+    "indoor_units": {
+        "settings": ("settings",),
+        "controls": ("controls",),
+        "state": ("state",),
+        "relationships": (
+            "space_id",
+            "hardware_id",
+            "qsm_id",
+            "outdoor_unit_id",
+            "firmware_update_info_id",
+        ),
+    },
+    "outdoor_units": {
+        "state": ("hvac_state", "unknown_hvac_state", "state_updated_at"),
+        "relationships": ("space_id", "firmware_update_info_id"),
+    },
+    "controllers": {
+        "settings": ("name", "description"),
+        "controls": ("remote_sensor_mode", "unknown_remote_sensor_mode"),
+        "state": (*_CONTROLLER_REPORT_FIELDS, "state_empty"),
+        "relationships": ("space_id", "software_update_info_id", "firmware_update_info_id"),
+    },
+    "quilt_smart_modules": {
+        "controls": ("led_color_code",),
+        "relationships": ("software_update_info_id", "firmware_update_info_id"),
+    },
+    "remote_sensors": {
+        "controls": ("control_mode", "unknown_control_mode"),
+        "relationships": ("indoor_unit_id",),
+    },
+    "controller_remote_sensors": {
+        "controls": ("control_mode", "unknown_control_mode"),
+        "relationships": ("controller_id",),
+    },
+}
+
+
 # How far ahead of the local clock a change may be dated and still be believed.
 _CLOCK_TOLERANCE = timedelta(seconds=10)
 
@@ -234,6 +275,16 @@ def _newer_parts(kind: str, previous: object, current: object) -> dict[str, Any]
         if newer:
             every = (f.name for f in fields(cast("Any", previous)) if f.init)
             kept.update({name: getattr(previous, name) for name in names or every})
+    return kept
+
+
+def _parts_to_keep(kind: str, previous: Any, update: Any) -> dict[str, Any]:
+    """What a merge of ``update`` keeps of ``previous``: newer parts, and blocks not sent."""
+    kept = _newer_parts(kind, previous, update)
+    for block in update.missing_blocks:
+        kept.update({name: getattr(previous, name) for name in _BLOCK_FIELDS[kind][block]})
+    if update.missing_blocks:
+        kept["missing_blocks"] = update.missing_blocks & previous.missing_blocks
     return kept
 
 
@@ -471,45 +522,15 @@ class SystemSnapshot:
         merges the diff into the existing Space, preserving sub-messages that
         were absent from the sparse proto diff.  Returns the merged space.
 
-        Proto3 stream diffs are sparse — only changed fields are sent.  A
-        settings-only diff produces a Space with
-        ``controls.hvac_mode=UNSPECIFIED`` and
-        ``state.ambient_temperature_c=None``. Without merging, those defaults
-        would overwrite real data.
+        Stream diffs are sparse: the sub-messages one leaves out are in ``missing_blocks``, and
+        the existing ones are kept in their place.
         """
         if self._is_removed("space", space.id):
             return space
         self.enrich_space(space)
         for i, s in enumerate(self.spaces):
             if s.id == space.id:
-                updates = _newer_parts("spaces", s, space)
-                # state absent: ambient_temperature_c is None
-                # (set only when the state sub-message is present on the wire)
-                if (
-                    space.state.ambient_temperature_c is None
-                    and s.state.ambient_temperature_c is not None
-                ):
-                    updates["state"] = s.state
-                # controls absent: hvac_mode is UNSPECIFIED and existing mode
-                # is real
-                if (
-                    space.controls.hvac_mode == HVACMode.UNSPECIFIED
-                    and not space.controls.unknown_hvac_mode
-                    and (s.controls.hvac_mode or s.controls.unknown_hvac_mode)
-                ):
-                    updates["controls"] = s.controls
-                    # enrich_space resolved the diff's (empty) comfort setting
-                    # id; restore the type matching the preserved controls.
-                    updates["active_comfort_setting_type"] = s.active_comfort_setting_type
-                # settings absent: name is empty (settings.name is always
-                # non-empty in a real Space)
-                if not space.settings.name and s.settings.name:
-                    updates["settings"] = s.settings
-                    updates["name"] = s.name
-                # relationships absent: parent_space_id is None — preserve so
-                # is_room stays valid and the room doesn't vanish from rooms.
-                if space.parent_space_id is None and s.parent_space_id is not None:
-                    updates["parent_space_id"] = s.parent_space_id
+                updates = _parts_to_keep("spaces", s, space)
                 if not space.system_id and s.system_id:
                     updates["system_id"] = s.system_id
                 if space.occupancy is None and s.occupancy is not None:
@@ -550,50 +571,15 @@ class SystemSnapshot:
             return idu
         for i, u in enumerate(self.indoor_units):
             if u.id == idu.id:
-                updates = _newer_parts("indoor_units", u, idu)
-                # relationships absent: identity/link fields are empty/None
-                if not idu.space_id and u.space_id:
-                    updates["space_id"] = u.space_id
-                if not idu.hardware_id and u.hardware_id:
-                    updates["hardware_id"] = u.hardware_id
+                updates = _parts_to_keep("indoor_units", u, idu)
                 if not idu.system_id and u.system_id:
                     updates["system_id"] = u.system_id
-                if idu.qsm_id is None and u.qsm_id:
-                    updates["qsm_id"] = u.qsm_id
-                if idu.outdoor_unit_id is None and u.outdoor_unit_id:
-                    updates["outdoor_unit_id"] = u.outdoor_unit_id
-                if idu.firmware_update_info_id is None and u.firmware_update_info_id:
-                    updates["firmware_update_info_id"] = u.firmware_update_info_id
                 if idu.hvac_inputs is None and u.hvac_inputs is not None:
                     updates["hvac_inputs"] = u.hvac_inputs
                 if idu.conditions is None and u.conditions is not None:
                     updates["conditions"] = u.conditions
                 if idu.commands is None and u.commands is not None:
                     updates["commands"] = u.commands
-                # settings absent from diff: name is empty
-                if not idu.settings.name and u.settings.name:
-                    updates["settings"] = u.settings
-                # state absent from diff: updated_at is None — preserve
-                # existing so is_online stays valid
-                if idu.state.updated_at is None and u.state.updated_at is not None:
-                    updates["state"] = u.state
-                # controls absent detection: all control sentinel fields are
-                # at proto3 defaults. When controls are genuinely sent:
-                # led_color_code is non-zero, OR led_state is explicit ON/OFF,
-                # OR louver_mode is set. Brightness alone is not a safe
-                # sentinel because mobile_led_scheduling_enabled preserves
-                # brightness when LED is OFF.
-                if (
-                    idu.controls.fan_speed_mode_raw == 0
-                    and idu.controls.louver_mode == LouverMode.UNSPECIFIED
-                    and not idu.controls.unknown_louver_mode
-                    and not idu.controls.unknown_led_animation
-                    and not idu.controls.unknown_led_state
-                    and idu.controls.led_color_code == 0
-                    and idu.controls.led_state == LightState.UNSPECIFIED
-                    and idu.controls.led_brightness == 0.0
-                ):
-                    updates["controls"] = u.controls
                 # | None sub-messages: absent from diff → parsed as None;
                 # preserve existing data
                 if idu.performance_data is None and u.performance_data is not None:
@@ -639,19 +625,9 @@ class SystemSnapshot:
             return odu
         for i, u in enumerate(self.outdoor_units):
             if u.id == odu.id:
-                updates = _newer_parts("outdoor_units", u, odu)
-                # Preserve hvac_state when stream diff has a default-zero state
-                if odu.hvac_state == HVACState.UNSPECIFIED and not odu.unknown_hvac_state:
-                    updates["hvac_state"] = u.hvac_state
-                    updates["unknown_hvac_state"] = u.unknown_hvac_state
-                    updates["state_updated_at"] = u.state_updated_at
-                # Preserve identity/link fields absent from a sparse diff
-                if not odu.space_id and u.space_id:
-                    updates["space_id"] = u.space_id
+                updates = _parts_to_keep("outdoor_units", u, odu)
                 if not odu.system_id and u.system_id:
                     updates["system_id"] = u.system_id
-                if odu.firmware_update_info_id is None and u.firmware_update_info_id:
-                    updates["firmware_update_info_id"] = u.firmware_update_info_id
                 # Preserve compressor telemetry when the diff omits it
                 if odu.performance_data is None and u.performance_data is not None:
                     updates["performance_data"] = u.performance_data
@@ -688,38 +664,11 @@ class SystemSnapshot:
             return ctrl
         for i, c in enumerate(self.controllers):
             if c.id == ctrl.id:
-                updates = _newer_parts("controllers", c, ctrl)
-                if not ctrl.name and c.name:
-                    updates["name"] = c.name
-                if ctrl.description is None and c.description is not None:
-                    updates["description"] = c.description
-                if not ctrl.space_id and c.space_id:
-                    updates["space_id"] = c.space_id
+                updates = _parts_to_keep("controllers", c, ctrl)
                 if not ctrl.system_id and c.system_id:
                     updates["system_id"] = c.system_id
-                # state absent from the diff: keep the last reading. An empty state is different:
-                # the Dial went offline, so its old readings and timestamp must go.
-                if not ctrl.state_empty:
-                    readings = (
-                        "calibrated_ambient_c",
-                        "raw_thermistor_c",
-                        "pcb_temperature_a_c",
-                        "pcb_temperature_b_c",
-                        "state_updated_at",
-                    )
-                    if c.state_empty and all(getattr(ctrl, n) is None for n in readings):
-                        # Still offline: this diff just doesn't carry the state.
-                        updates["state_empty"] = True
-                    for name in readings:
-                        if getattr(ctrl, name) is None and getattr(c, name) is not None:
-                            updates[name] = getattr(c, name)
-                    if ctrl.screen_brightness is None and c.screen_brightness is not None:
-                        for name in _CONTROLLER_STATE_FIELDS:
-                            updates[name] = getattr(c, name)
-                if ctrl.software_update_info_id is None and c.software_update_info_id:
-                    updates["software_update_info_id"] = c.software_update_info_id
-                if ctrl.firmware_update_info_id is None and c.firmware_update_info_id:
-                    updates["firmware_update_info_id"] = c.firmware_update_info_id
+                # An empty state is not a missing one: the Dial went offline, so its old readings
+                # and timestamp go.
                 if ctrl.hosted_wifi is None and ctrl.wifi_last_seen is None:
                     # hosted_wifi_state absent from the diff
                     for name in _CONTROLLER_WIFI_FIELDS:
@@ -731,12 +680,6 @@ class SystemSnapshot:
                 for name in _CARRIED_FIELDS:
                     if getattr(ctrl, name, None) is None and getattr(c, name, None) is not None:
                         updates[name] = getattr(c, name)
-                if (
-                    ctrl.remote_sensor_mode == RemoteSensorControlMode.UNSPECIFIED
-                    and not ctrl.unknown_remote_sensor_mode
-                ):
-                    updates["remote_sensor_mode"] = c.remote_sensor_mode
-                    updates["unknown_remote_sensor_mode"] = c.unknown_remote_sensor_mode
                 if ctrl.local_comms_visible_devices is None:
                     # local_comms_health absent from the diff: keep the whole report
                     for name in _LOCAL_COMMS_FIELDS:
@@ -767,16 +710,9 @@ class SystemSnapshot:
             return qsm
         for i, q in enumerate(self.quilt_smart_modules):
             if q.id == qsm.id:
-                updates = _newer_parts("quilt_smart_modules", q, qsm)
+                updates = _parts_to_keep("quilt_smart_modules", q, qsm)
                 if not qsm.system_id and q.system_id:
                     updates["system_id"] = q.system_id
-                if qsm.controls_absent:
-                    updates["led_color_code"] = q.led_color_code
-                    updates["controls_absent"] = q.controls_absent
-                if qsm.software_update_info_id is None and q.software_update_info_id:
-                    updates["software_update_info_id"] = q.software_update_info_id
-                if qsm.firmware_update_info_id is None and q.firmware_update_info_id:
-                    updates["firmware_update_info_id"] = q.firmware_update_info_id
                 if qsm.sensors is None and q.sensors is not None:
                     updates["sensors"] = q.sensors
                 if qsm.hosted_wifi is None and q.hosted_wifi is not None:
@@ -813,19 +749,9 @@ class SystemSnapshot:
             return rs
         for i, r in enumerate(self.remote_sensors):
             if r.id == rs.id:
-                updates = _newer_parts("remote_sensors", r, rs)
-                # relationships/attributes absent: link and mac are empty/None
-                if not rs.indoor_unit_id and r.indoor_unit_id:
-                    updates["indoor_unit_id"] = r.indoor_unit_id
+                updates = _parts_to_keep("remote_sensors", r, rs)
                 if rs.mac is None and r.mac is not None:
                     updates["mac"] = r.mac
-                # controls absent: control_mode defaults to UNSPECIFIED.
-                if (
-                    rs.control_mode == RemoteSensorControlMode.UNSPECIFIED
-                    and not rs.unknown_control_mode
-                ):
-                    updates["control_mode"] = r.control_mode
-                    updates["unknown_control_mode"] = r.unknown_control_mode
                 # state absent: all sensor readings become None
                 if rs.ambient_temperature_c is None and r.ambient_temperature_c is not None:
                     updates["ambient_temperature_c"] = r.ambient_temperature_c
@@ -856,17 +782,9 @@ class SystemSnapshot:
             return crs
         for i, r in enumerate(self.controller_remote_sensors):
             if r.id == crs.id:
-                updates = _newer_parts("controller_remote_sensors", r, crs)
-                if not crs.controller_id and r.controller_id:
-                    updates["controller_id"] = r.controller_id
+                updates = _parts_to_keep("controller_remote_sensors", r, crs)
                 if crs.mac is None and r.mac is not None:
                     updates["mac"] = r.mac
-                if (
-                    crs.control_mode == RemoteSensorControlMode.UNSPECIFIED
-                    and not crs.unknown_control_mode
-                ):
-                    updates["control_mode"] = r.control_mode
-                    updates["unknown_control_mode"] = r.unknown_control_mode
                 if crs.ambient_temperature_c is None and r.ambient_temperature_c is not None:
                     updates["ambient_temperature_c"] = r.ambient_temperature_c
                 if crs.humidity_percent is None and r.humidity_percent is not None:
