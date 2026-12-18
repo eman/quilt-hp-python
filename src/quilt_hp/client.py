@@ -31,6 +31,7 @@ from quilt_hp.services.actions import ActionService
 from quilt_hp.services.command import CommandService
 from quilt_hp.services.hds import HomeDatastoreService
 from quilt_hp.services.self_test import SelfTestService
+from quilt_hp.services.space_controls import needs_presets
 from quilt_hp.services.streaming import NotifierStream
 from quilt_hp.services.system import SystemInformationService
 from quilt_hp.services.user import DeclaredUserType, User, UserAttributes, UserService
@@ -495,13 +496,13 @@ class QuiltClient:
             space: A ``Space`` object (no snapshot lookup needed) **or** a
                    space ID string (snapshot is fetched to resolve the object).
 
-        A room turned on from Standby takes the setpoints it doesn't get here from its
-        Active comfort setting. A mode change also keeps the room on a preset with that
-        mode: its Active preset if that matches, or else no preset, since the app and
-        the Dial show the preset's mode (see ``HomeDatastoreService.update_space``). The
-        snapshot is fetched to find the room's presets. Presets themselves are not
-        changed; to change the mode as the app does, writing it into the preset, use
-        ``apply_mode``.
+        A room turned on from Standby, or leaving Dry, takes the setpoints it doesn't
+        get here from its Active comfort setting. A mode change also keeps the room on a
+        preset with that mode: its Active preset if that matches, or else no preset,
+        since the app and the Dial show the preset's mode (see
+        ``HomeDatastoreService.update_space``). The snapshot is fetched to find the
+        room's presets. Presets themselves are not changed; to change the mode as the
+        app does, writing it into the preset, use ``apply_mode``.
 
         Raises:
             ValueError: if a setpoint is given for DRY mode, which has none.
@@ -516,9 +517,7 @@ class QuiltClient:
                 raise QuiltNotFoundError(f"Space {space!r} not found")
             space = found
         presets = None
-        turning_on = (mode if mode is not None else space.controls.hvac_mode) != HVACMode.STANDBY
-        changing_mode = mode is not None and mode != HVACMode.STANDBY
-        if changing_mode or (turning_on and space.controls.has_standby_sentinel_setpoints):
+        if needs_presets(space.controls, mode):
             if snapshot is None:
                 # The room's own home: it may not be the client's default one.
                 default = await self._resolve_system_id()

@@ -16,11 +16,10 @@ from google.protobuf.timestamp_pb2 import Timestamp
 
 from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp._proto import quilt_hds_pb2_grpc as hds_grpc
-from quilt_hp.const import DEFAULT_COOL_SETPOINT_C, DEFAULT_HEAT_SETPOINT_C
 from quilt_hp.exceptions import QuiltError, QuiltNotFoundError
 from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.controller import Controller
-from quilt_hp.models.enums import ComfortSettingType, FanSpeed, HVACMode, LouverMode
+from quilt_hp.models.enums import FanSpeed, HVACMode, LouverMode
 from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.outdoor_unit import OutdoorUnit
 from quilt_hp.models.qsm import QuiltSmartModule
@@ -30,6 +29,7 @@ from quilt_hp.models.software_update import SoftwareUpdateInfo
 from quilt_hp.models.space import Space
 from quilt_hp.models.system import SystemSnapshot
 from quilt_hp.services import grpc_call
+from quilt_hp.services.space_controls import plan_space_controls
 
 logger = logging.getLogger(__name__)
 
@@ -305,13 +305,13 @@ class HomeDatastoreService:
             setting and the room would still reactivate on occupancy. Other
             edits keep the room's comfort setting, also while it is in Standby.
 
-        Turning on from Standby:
-        A room in Standby stores the 8 °C / 40 °C placeholders as its setpoints.
-            Echoing them would turn the room on with an 8 °C heating or 40 °C
-            cooling target, so when a room with those placeholders is switched to
-            another mode, setpoints not given come from ``active_preset`` (the
-            room's Active comfort setting), or else ``DEFAULT_HEAT_SETPOINT_C`` /
-            ``DEFAULT_COOL_SETPOINT_C``.
+        Placeholder setpoints:
+        A room in Standby stores 8 °C / 40 °C as its setpoints, and one in Dry stores
+            0 / 0. Echoing them would give the room an impossible target, so unless the
+            room stays in Standby, each setpoint that is a placeholder and not given
+            comes from ``active_preset`` (the room's Active comfort setting), or else
+            ``DEFAULT_HEAT_SETPOINT_C`` / ``DEFAULT_COOL_SETPOINT_C``. Each is checked
+            separately, since changing one while the room is off leaves the other.
 
         The room's preset follows its mode:
         The app and the Dial show the comfort preset a room is linked to, not the
@@ -327,78 +327,21 @@ class HomeDatastoreService:
         Raises:
             ValueError: if a setpoint is given for DRY mode, which has none.
         """
-        c = snapshot_space.controls
-        mode_enum = mode if mode is not None else c.hvac_mode
-        if mode_enum == HVACMode.DRY and (
-            heat_setpoint_c is not None or cool_setpoint_c is not None
-        ):
-            raise ValueError("Dry mode has no setpoint; set the mode to heat, cool or auto first.")
-        mode_val = mode_enum.value or c.unknown_hvac_mode
-        heat = c.heating_setpoint_c
-        cool = c.cooling_setpoint_c
-        cs_id = c.comfort_setting_id
-        known = list(presets) if presets is not None else []
-        if active_preset is None:
-            active_preset = next(
-                (cs for cs in known if cs.type == ComfortSettingType.ACTIVE), None
-            )
-        elif all(cs.id != active_preset.id for cs in known):
-            known.append(active_preset)
-        if mode_enum != HVACMode.STANDBY and c.has_standby_sentinel_setpoints:
-            heat, cool = DEFAULT_HEAT_SETPOINT_C, DEFAULT_COOL_SETPOINT_C
-            if active_preset is not None and not active_preset.has_placeholder_setpoints:
-                heat = active_preset.heating_setpoint_c
-                cool = active_preset.cooling_setpoint_c
-        if mode is not None and mode != HVACMode.STANDBY:
-            linked = next((cs for cs in known if cs.id == cs_id), None)
-            # A room holding the Standby placeholders is on an off preset, known or not.
-            unknown = linked is None and cs_id and not c.has_standby_sentinel_setpoints
-            if unknown or (linked is not None and linked.hvac_mode == mode):
-                pass  # a preset not listed, or one that already has this mode
-            elif active_preset is not None and active_preset.hvac_mode == mode:
-                cs_id = active_preset.id
-            else:
-                cs_id = ""
-        if heat_setpoint_c is not None:
-            heat = heat_setpoint_c
-        if cool_setpoint_c is not None:
-            cool = cool_setpoint_c
-
-        # AUTO mode: enforce cool - heat >= 2.5°C
-        if mode_enum == HVACMode.AUTO and cool - heat < 2.5:
-            cool = heat + 2.5
-
-        # Mode-relevant setpoint routing.
-        # DRY mode has no user-configurable setpoint; omit setpoint fields entirely.
-        temp_setpoint = heat if mode_enum == HVACMode.HEAT else cool
-
-        # Setting to STANDBY explicitly means "turn off" — clear the comfort
-        # setting so occupancy cannot reactivate the room (i.e. not AWAY mode).
-        if mode == HVACMode.STANDBY:
-            cs_id = ""
-            cs_override = hds.COMFORT_SETTING_OVERRIDE_NONE
-        else:
-            cs_override = hds.COMFORT_SETTING_OVERRIDE_UNTIL_NEXT_SCHEDULE
-
-        controls_kwargs: dict[str, object] = {
-            "hvac_mode": cast("hds.HVACMode.ValueType", mode_val),
-            "updated_ts": _now_ts(),
-            "comfort_setting_override": cs_override,
-            "comfort_setting_id_string": cs_id,
-        }
-        if mode is None:
-            controls_kwargs["boost_mode"] = c.boost_mode.value or c.unknown_boost_mode
-        if mode_enum != HVACMode.DRY:
-            controls_kwargs["temperature_setpoint_c"] = temp_setpoint
-            controls_kwargs["heating_temperature_setpoint_c"] = heat
-            controls_kwargs["cooling_temperature_setpoint_c"] = cool
-
+        controls = plan_space_controls(
+            snapshot_space.controls,
+            mode=mode,
+            heat_setpoint_c=heat_setpoint_c,
+            cool_setpoint_c=cool_setpoint_c,
+            active_preset=active_preset,
+            presets=presets,
+        )
+        controls.updated_ts.CopyFrom(_now_ts())
         diff = hds.Space(
             header=hds.EntityMetadata(
                 object_id=snapshot_space.id,
                 system_id=snapshot_space.system_id,
             ),
-            controls=hds.SpaceControls(**controls_kwargs),  # type: ignore[arg-type]
+            controls=controls,
         )
         logger.debug(
             "RPC UpdateSpace space_id=%s system_id=%s", snapshot_space.id, snapshot_space.system_id

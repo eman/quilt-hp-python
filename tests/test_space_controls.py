@@ -1,0 +1,129 @@
+"""The rules for a room's setpoints and preset, checked across every mode change."""
+
+from __future__ import annotations
+
+import itertools
+
+import pytest
+
+from quilt_hp._proto import quilt_hds_pb2 as hds
+from quilt_hp.cli.tui.controls import current_setpoint
+from quilt_hp.models.comfort import ComfortSetting
+from quilt_hp.models.enums import HVACMode
+from quilt_hp.models.space import Space, SpaceControls
+from quilt_hp.services.space_controls import needs_presets, plan_space_controls
+
+MODES = [m for m in HVACMode if m is not HVACMode.UNSPECIFIED]
+ON = [HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO]
+
+
+def _stored(controls: hds.SpaceControls) -> SpaceControls:
+    return Space.from_proto(hds.Space(controls=controls)).controls
+
+
+def _controls(mode: HVACMode, heat: float, cool: float, preset: str = "") -> SpaceControls:
+    return _stored(
+        hds.SpaceControls(
+            hvac_mode=mode.value,  # type: ignore[arg-type]
+            heating_temperature_setpoint_c=heat,
+            cooling_temperature_setpoint_c=cool,
+            comfort_setting_id_string=preset,
+        )
+    )
+
+
+def _active(heat: float = 18.0, cool: float = 24.0) -> ComfortSetting:
+    return ComfortSetting.from_proto(
+        hds.ComfortSetting(
+            header=hds.EntityMetadata(object_id="cs-active"),
+            attributes=hds.ComfortSettingAttributes(
+                type=hds.COMFORT_SETTING_TYPE_ACTIVE,
+                hvac_mode=hds.HVAC_MODE_HEAT,
+                heating_temperature_setpoint_c=heat,
+                cooling_temperature_setpoint_c=cool,
+            ),
+        )
+    )
+
+
+def _pair(c: hds.SpaceControls) -> tuple[float, float]:
+    return c.heating_temperature_setpoint_c, c.cooling_temperature_setpoint_c
+
+
+@pytest.mark.parametrize("path", itertools.product(MODES, repeat=3))
+@pytest.mark.parametrize("start", [(8.0, 40.0), (21.0, 40.0), (8.0, 23.0), (0.0, 0.0)])
+def test_no_sequence_of_modes_targets_a_placeholder(
+    path: tuple[HVACMode, ...], start: tuple[float, float]
+) -> None:
+    controls = _controls(HVACMode.STANDBY, *start)
+    for mode in path:
+        planned = plan_space_controls(controls, mode=mode, presets=[_active()])
+        if mode in ON:
+            heat, cool = _pair(planned)
+            assert 18 <= heat <= 24
+            assert 18 <= cool <= 26
+            assert planned.temperature_setpoint_c == (heat if mode is HVACMode.HEAT else cool)
+        controls = _stored(planned)
+
+
+@pytest.mark.parametrize(
+    ("heat", "cool", "expected"),
+    [(21.0, 40.0, (21.0, 24.0)), (8.0, 23.0, (18.0, 23.0)), (8.0, 40.0, (18.0, 24.0))],
+)
+def test_setpoint_changed_while_off_is_kept_and_the_other_replaced(
+    heat: float, cool: float, expected: tuple[float, float]
+) -> None:
+    controls = _controls(HVACMode.STANDBY, heat, cool)
+    planned = plan_space_controls(controls, mode=HVACMode.COOL, active_preset=_active())
+    assert _pair(planned) == expected
+
+
+@pytest.mark.parametrize("stored", [(8.0, 40.0), (0.0, 0.0)])
+def test_unusable_preset_setpoints_fall_back_to_the_defaults(stored: tuple[float, float]) -> None:
+    controls = _controls(HVACMode.DRY, 0.0, 0.0)
+    planned = plan_space_controls(controls, mode=HVACMode.COOL, active_preset=_active(*stored))
+    assert _pair(planned) == (20.0, 26.0)
+
+
+def test_a_running_room_keeps_a_chosen_8_degrees() -> None:
+    controls = _controls(HVACMode.HEAT, 8.0, 25.0)
+    assert _pair(plan_space_controls(controls, cool_setpoint_c=24.0)) == (8.0, 24.0)
+    assert _pair(plan_space_controls(controls, mode=HVACMode.AUTO)) == (8.0, 25.0)
+
+
+def test_given_8_degrees_is_sent_when_turning_on() -> None:
+    controls = _controls(HVACMode.STANDBY, 8.0, 40.0)
+    planned = plan_space_controls(controls, mode=HVACMode.HEAT, heat_setpoint_c=8.0)
+    assert planned.temperature_setpoint_c == 8.0
+
+
+def test_a_room_that_stays_off_keeps_its_placeholders() -> None:
+    controls = _controls(HVACMode.STANDBY, 8.0, 40.0)
+    assert _pair(plan_space_controls(controls, heat_setpoint_c=21.0)) == (21.0, 40.0)
+
+
+def test_turning_on_leaves_an_unlisted_off_preset_after_a_setpoint_change() -> None:
+    controls = _controls(HVACMode.STANDBY, 21.0, 40.0, "cs-unlisted")
+    assert plan_space_controls(controls, mode=HVACMode.HEAT).comfort_setting_id_string == ""
+
+
+@pytest.mark.parametrize(
+    ("controls", "mode", "expected"),
+    [
+        (_controls(HVACMode.HEAT, 20.0, 24.0), None, False),
+        (_controls(HVACMode.HEAT, 20.0, 40.0), None, True),
+        (_controls(HVACMode.HEAT, 20.0, 24.0), HVACMode.COOL, True),
+        (_controls(HVACMode.HEAT, 20.0, 24.0), HVACMode.STANDBY, False),
+        (_controls(HVACMode.STANDBY, 8.0, 40.0), None, False),
+        (_controls(HVACMode.DRY, 0.0, 0.0), None, False),
+    ],
+)
+def test_needs_presets(controls: SpaceControls, mode: HVACMode | None, expected: bool) -> None:
+    assert needs_presets(controls, mode) is expected
+
+
+def test_tui_changes_an_off_rooms_setpoints_from_the_defaults() -> None:
+    off = _controls(HVACMode.STANDBY, 8.0, 40.0)
+    assert (current_setpoint(off, "heat"), current_setpoint(off, "cool")) == (20.0, 26.0)
+    on = _controls(HVACMode.AUTO, 19.0, 25.0)
+    assert (current_setpoint(on, "heat"), current_setpoint(on, "cool")) == (19.0, 25.0)

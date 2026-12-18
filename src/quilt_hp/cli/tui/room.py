@@ -14,8 +14,6 @@ from textual.widgets import DataTable, Footer, Header, OptionList, Static, Tabbe
 from textual.widgets.option_list import Option
 
 from quilt_hp.cli.constants import (
-    DEFAULT_COOL_SETPOINT_C,
-    DEFAULT_HEAT_SETPOINT_C,
     SETPOINT_MAX_C,
     SETPOINT_MIN_C,
     clamp_setpoint_c,
@@ -25,6 +23,7 @@ from quilt_hp.cli.tui.controls import (
     STEP_C,
     STEP_F_IN_C,
     SetpointChange,
+    current_setpoint,
     light_toggle_brightness,
     next_fan,
     next_louver,
@@ -279,11 +278,7 @@ class RoomScreen(RoomPanels):
         space = self.space
         if space is None:
             return
-        c = space.controls
-        current = c.cooling_setpoint_c if which == "cool" else c.heating_setpoint_c
-        current = current or (
-            DEFAULT_COOL_SETPOINT_C if which == "cool" else DEFAULT_HEAT_SETPOINT_C
-        )
+        current = current_setpoint(space.controls, which)
         unit = "°F" if self.use_f else "°C"
 
         def to_display(c_value: float) -> float:
@@ -335,11 +330,11 @@ class RoomScreen(RoomPanels):
                     await send_space_change(self._client, self.snapshot, space, change=change)
                 elif intent in ("cool", "heat", "set_cool", "set_heat"):
                     which = intent.removeprefix("set_")
-                    current = c.cooling_setpoint_c if which == "cool" else c.heating_setpoint_c
-                    current = current or (
-                        DEFAULT_COOL_SETPOINT_C if which == "cool" else DEFAULT_HEAT_SETPOINT_C
+                    target = (
+                        value
+                        if value is not None
+                        else clamp_setpoint_c(current_setpoint(c, which) + step)
                     )
-                    target = value if value is not None else clamp_setpoint_c(current + step)
                     change = (
                         SetpointChange(cool_c=target)
                         if which == "cool"
