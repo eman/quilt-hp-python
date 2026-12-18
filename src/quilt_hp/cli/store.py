@@ -32,6 +32,9 @@ except ImportError:  # pragma: no cover - non-POSIX platforms
 
 logger = logging.getLogger(__name__)
 
+# No real unix time is this large, in seconds. Also refuses infinity (and NaN compares false).
+_MAX_EXPIRY = 1e12
+
 
 def _warn_if_permission_error(action: str, path: Path, exc: OSError) -> None:
     if isinstance(exc, PermissionError):
@@ -101,7 +104,7 @@ class FileStore:
             data = json.loads(path.read_text())
         except FileNotFoundError:
             return {}
-        except json.JSONDecodeError:
+        except ValueError:  # not JSON, or not even UTF-8
             self._recover_corruption("invalid-json")
             return {}
         except OSError as exc:
@@ -134,22 +137,25 @@ class FileStore:
             raise
 
     async def load(self, email: str) -> CachedTokens | None:
-        """TokenStore.load — return cached tokens for *email* or None."""
+        """TokenStore.load — return cached tokens for *email* or None.
+
+        A malformed entry counts as none, so that logging in again replaces it.
+        """
         return await asyncio.to_thread(self._load_sync, email)
 
     def _load_sync(self, email: str) -> CachedTokens | None:
-        data = self._read_all()
-        try:
-            entry = data[email]
-            return CachedTokens(
-                id_token=entry["id_token"],
-                refresh_token=entry["refresh_token"],
-                expires_at=entry["expires_at"],
-            )
-        except KeyError:
+        entry = self._read_all().get(email)
+        if entry is None:
             return None
-        except (TypeError, ValueError) as exc:
-            raise QuiltAuthError(f"Malformed token entry for {email!r}.") from exc
+        match entry:
+            case {
+                "id_token": str(id_token),
+                "refresh_token": str(refresh_token),
+                "expires_at": int() | float() as expires_at,
+            } if id_token and not isinstance(expires_at, bool) and 0 <= expires_at < _MAX_EXPIRY:
+                return CachedTokens(id_token, refresh_token, expires_at)
+        logger.warning("Ignoring a malformed entry in token file %s", self._token_path())
+        return None
 
     async def save(self, email: str, tokens: CachedTokens) -> None:
         """TokenStore.save — persist tokens for *email*."""

@@ -200,6 +200,7 @@ class TokenRefreshContext:
     reason: TokenRefreshReason
     source: str
     attempt: int = 1
+    rejected_token: str | None = None  # not in repr()
 ```
 
 Context object passed to refresh hooks and the refresh callback. Fields:
@@ -207,6 +208,7 @@ Context object passed to refresh hooks and the refresh callback. Fields:
 - `reason`: Why the refresh is happening (see below).
 - `source`: Module or location that triggered the refresh (for example, `"authenticate"`, `"transport"`, `"streaming"`).
 - `attempt`: Which attempt this is, starting at 1.
+- `rejected_token`: The IdToken the server rejected, if known. If it has been replaced since the call was sent, the client uses the new one instead of refreshing again. It is a secret: don't log it.
 
 ---
 

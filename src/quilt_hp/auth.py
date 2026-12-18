@@ -17,7 +17,7 @@ from typing import Protocol, cast
 import boto3
 import botocore.session
 from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import BotoCoreError, ClientError, ProfileNotFound
 
 from quilt_hp.const import COGNITO_CLIENT_ID, COGNITO_REGION
 from quilt_hp.exceptions import QuiltAuthError, QuiltConnectionError
@@ -76,8 +76,22 @@ def _make_cognito_client() -> _CognitoClient:
     blocking the thread for the full OS-level TCP timeout. Cognito
     user-pool auth flows (CUSTOM_AUTH, REFRESH_TOKEN_AUTH) don't
     require AWS IAM credentials, so skipping IMDS is safe here.
+
+    For the same reason an AWS profile that doesn't exist is ignored.
     """
-    session = botocore.session.get_session()
+    try:
+        try:
+            return _cognito_client(botocore.session.get_session())
+        except ProfileNotFound as exc:
+            logger.warning("Ignoring the AWS profile in the environment: %s", exc)
+            return _cognito_client(
+                botocore.session.Session(session_vars={"profile": (None, None, None, None)})
+            )
+    except BotoCoreError as exc:  # e.g. an AWS config file that can't be parsed
+        raise QuiltAuthError(f"Could not set up the sign-in client: {exc}") from exc
+
+
+def _cognito_client(session: botocore.session.Session) -> _CognitoClient:
     session.set_config_variable("metadata_service_num_attempts", 0)
     return cast(
         "_CognitoClient",
@@ -243,7 +257,7 @@ async def authenticate(
     not trusted even if unexpired — a refresh is forced.  Otherwise a
     revoked-but-unexpired token would be returned right back to the caller.
     """
-    cached = await _load_tokens(token_store, email) if token_store else None
+    cached = await _load_tokens(token_store, email) if token_store is not None else None
     server_rejected_token = refresh_context is not None and refresh_context.reason in (
         TokenRefreshReason.TRANSPORT_UNAUTHENTICATED,
         TokenRefreshReason.STREAM_UNAUTHENTICATED,
@@ -293,7 +307,7 @@ async def authenticate(
                 ),
                 expires_at=time.time() + _expires_in_s(result),
             )
-            if token_store:
+            if token_store is not None:
                 await _save_tokens(token_store, email, tokens)
             if refresh_hooks is not None:
                 await refresh_hooks.on_refresh_success(context, tokens)
@@ -316,7 +330,7 @@ async def authenticate(
         refresh_token=_require_str(result, "RefreshToken") if "RefreshToken" in result else "",
         expires_at=time.time() + _expires_in_s(result),
     )
-    if token_store:
+    if token_store is not None:
         await _save_tokens(token_store, email, tokens)
     logger.info("OTP login succeeded")
     return tokens.id_token
