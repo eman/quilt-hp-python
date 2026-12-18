@@ -11,7 +11,7 @@ from google.protobuf.timestamp_pb2 import Timestamp
 
 from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp._proto import quilt_notifier_pb2 as notifier
-from quilt_hp.cli import main as cli_main
+from quilt_hp.cli import output, payloads, reports
 from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.enums import ComfortSettingType, HVACMode
 from quilt_hp.models.schedule import ScheduleDay, ScheduleEvent
@@ -191,21 +191,21 @@ def _custom_event(mode: HVACMode, heat: float = 16.7, cool: float = 24.0) -> Sch
 
 def test_custom_schedule_event_label() -> None:
     """A custom event (no preset) used to show as "Unknown"."""
-    assert cli_main._event_label(_custom_event(HVACMode.HEAT)) == "Heat 16.7°C"
-    assert cli_main._event_label(_custom_event(HVACMode.COOL)) == "Cool 24.0°C"
-    assert cli_main._event_label(_custom_event(HVACMode.AUTO)) == "Auto 16.7°C–24.0°C"
-    assert cli_main._event_label(_custom_event(HVACMode.STANDBY)) == "Off"
+    assert reports._event_label(_custom_event(HVACMode.HEAT)) == "Heat 16.7°C"
+    assert reports._event_label(_custom_event(HVACMode.COOL)) == "Cool 24.0°C"
+    assert reports._event_label(_custom_event(HVACMode.AUTO)) == "Auto 16.7°C–24.0°C"
+    assert reports._event_label(_custom_event(HVACMode.STANDBY)) == "Off"
 
 
 def test_missing_values_print_as_na() -> None:
-    assert cli_main._fmt_hz(None) == "n/a"
-    assert cli_main._fmt_hz(42.04) == "42.0Hz"
+    assert output.fmt_hz(None) == "n/a"
+    assert output.fmt_hz(42.04) == "42.0Hz"
     never = MagicMock()
     never.state.updated_at = None
-    assert cli_main._reported(never, 0.0) is None
+    assert payloads._reported(never, 0.0) is None
     reporting = MagicMock()
     reporting.state.updated_at = datetime.now(UTC)
-    assert cli_main._reported(reporting, 20.0) == 20.0
+    assert payloads._reported(reporting, 20.0) == 20.0
 
 
 async def test_tui_follows_topics_of_a_newly_adopted_snapshot() -> None:

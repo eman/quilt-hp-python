@@ -11,6 +11,7 @@ from unittest.mock import patch
 from typer.testing import CliRunner
 
 from quilt_hp.cli import main as cli_main
+from quilt_hp.cli import session
 from quilt_hp.models import SoftwareUpdateProgressUnit, SoftwareUpdateState, SoftwareUpdateStatus
 from quilt_hp.models.enums import (
     ControllerOrientation,
@@ -217,8 +218,8 @@ class _FakeClient:
 
 def test_info_json_outputs_machine_readable_snapshot() -> None:
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _FakeClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _FakeClient),
     ):
         result = runner.invoke(cli_main.app, ["info", "--output", "json"])
 
@@ -252,8 +253,8 @@ def test_info_json_outputs_machine_readable_snapshot() -> None:
 
 def test_devices_summary_lists_all_entity_classes() -> None:
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _FakeClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _FakeClient),
     ):
         result = runner.invoke(cli_main.app, ["devices"])
 
@@ -266,8 +267,8 @@ def test_devices_summary_lists_all_entity_classes() -> None:
 
 def test_values_summary_contains_setpoints_and_sensor_values() -> None:
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _FakeClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _FakeClient),
     ):
         result = runner.invoke(cli_main.app, ["values"])
 
@@ -284,8 +285,8 @@ def test_values_summary_contains_setpoints_and_sensor_values() -> None:
 
 def test_devices_json_includes_all_entity_ids() -> None:
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _FakeClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _FakeClient),
     ):
         result = runner.invoke(cli_main.app, ["devices", "--output", "json"])
 
@@ -302,8 +303,8 @@ def test_devices_json_includes_all_entity_ids() -> None:
 
 def test_values_json_includes_setpoints_and_sensor_data() -> None:
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _FakeClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _FakeClient),
     ):
         result = runner.invoke(cli_main.app, ["values", "--output", "json"])
 
@@ -317,7 +318,7 @@ def test_values_json_includes_setpoints_and_sensor_data() -> None:
 
 
 def test_output_mode_validation_is_explicit() -> None:
-    with patch.object(cli_main, "_resolve", return_value=("user@example.com", None)):
+    with patch.object(session, "resolve", return_value=("user@example.com", None)):
         result = runner.invoke(cli_main.app, ["info", "--output", "yaml"])
 
     assert result.exit_code != 0
@@ -346,8 +347,8 @@ class _HostileClient(_FakeClient):
 
 def test_json_output_is_not_rewritten_by_rich_markup_or_wrapping() -> None:
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _HostileClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _HostileClient),
     ):
         result = runner.invoke(cli_main.app, ["info", "--output", "json"])
 
@@ -358,8 +359,8 @@ def test_json_output_is_not_rewritten_by_rich_markup_or_wrapping() -> None:
 
 def test_summary_output_prints_markup_like_names_literally() -> None:
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _HostileClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _HostileClient),
     ):
         result = runner.invoke(cli_main.app, ["values"])
 

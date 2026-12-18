@@ -10,6 +10,7 @@ import pytest
 from typer.testing import CliRunner
 
 from quilt_hp.cli import main as cli_main
+from quilt_hp.cli import session
 from quilt_hp.cli.settings import Settings, SettingsStore
 from quilt_hp.cli.tui.boot import BootErrorScreen
 from quilt_hp.cli.tui.home import HomeScreen
@@ -56,8 +57,8 @@ class _Client:
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SettingsStore:
     store = SettingsStore(tmp_path / "settings.json")
     store.save(Settings(email=GOOD[0], home=GOOD[1], use_fahrenheit=True))
-    monkeypatch.setattr(cli_main, "_settings", store)
-    monkeypatch.setattr(cli_main, "QuiltClient", _Client)
+    monkeypatch.setattr(session, "settings", store)
+    monkeypatch.setattr(session, "QuiltClient", _Client)
     return store
 
 
@@ -150,3 +151,18 @@ def test_set_refuses_a_setpoint_that_is_not_a_number(
     assert result.exit_code != 0  # newer Typer versions refuse it before the library does
     assert "Updated" not in result.output
     assert "heat" in result.output
+
+
+@pytest.mark.parametrize(("args", "unit_type"), [([], "IndoorUnit"), (["--mode", "cool"], "str")])
+def test_set_reuses_what_it_fetched_unless_the_room_changed(
+    store: SettingsStore, monkeypatch: pytest.MonkeyPatch, args: list[str], unit_type: str
+) -> None:
+    written: list[str] = []
+
+    async def write(_self: object, target: object, **_: Any) -> None:
+        written.append(type(target).__name__)
+
+    monkeypatch.setattr(_Client, "set_space", write, raising=False)
+    monkeypatch.setattr(_Client, "set_indoor_unit", write, raising=False)
+    assert _run("set", load_snapshot().rooms[0].name, "--fan", "low", *args) == 0
+    assert written == (["Space"] if args else []) + [unit_type]

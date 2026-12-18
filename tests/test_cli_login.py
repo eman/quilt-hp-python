@@ -8,6 +8,7 @@ from typing import ClassVar
 from unittest.mock import patch
 
 from quilt_hp.cli import main as cli_main
+from quilt_hp.cli import session
 from quilt_hp.exceptions import QuiltAuthError
 
 
@@ -45,8 +46,8 @@ def test_login_prompts_after_otp_flow_starts() -> None:
         return "123456"
 
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _FakeClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _FakeClient),
         patch.object(cli_main.typer, "prompt", side_effect=_fake_prompt),
     ):
         cli_main.login(email="user@example.com", home=None)
