@@ -84,8 +84,11 @@ class _Call:
         return self.wait_for_connection().__await__()
 
 
+@pytest.mark.parametrize("own_metadata", [None, [("Authorization", "first"), ("x", "1")]])
 @pytest.mark.parametrize("method", ["intercept_unary_unary", "intercept_unary_stream"])
-async def test_interceptor_reports_the_token_the_call_was_sent_with(method: str) -> None:
+async def test_interceptor_reports_the_rejected_token_and_retries_with_the_new_one(
+    method: str, own_metadata: list[tuple[str, str]] | None
+) -> None:
     token = "first"
     contexts: list[TokenRefreshContext] = []
 
@@ -100,7 +103,7 @@ async def test_interceptor_reports_the_token_the_call_was_sent_with(method: str)
         token = "second"  # replaced while the call was under way
         return _Call(fail=len(sent) == 1)
 
-    details = grpc.aio.ClientCallDetails("/m", None, None, None, None)
+    details = grpc.aio.ClientCallDetails("/m", None, own_metadata, None, None)
     interceptor = transport._AuthInterceptor(lambda: token, refresh)
     await getattr(interceptor, method)(continuation, details, object())
     assert [c.rejected_token for c in contexts] == ["first"]
@@ -180,6 +183,8 @@ def test_unreadable_aws_config_is_a_quilt_error(
         {"id_token": "i", "refresh_token": "r", "expires_at": float("nan")},
         {"id_token": "i", "refresh_token": "r", "expires_at": float("inf")},
         {"id_token": "i", "refresh_token": "r", "expires_at": 10**400},
+        {"id_token": "i", "refresh_token": "r", "expires_at": True},
+        {"id_token": "", "refresh_token": "r", "expires_at": 9999999999},
         {"id_token": None, "refresh_token": "r", "expires_at": 1},
         {"id_token": "i"},
     ],
@@ -194,6 +199,13 @@ async def test_malformed_token_entry_can_be_replaced_by_logging_in(entry: dict[s
     await store.save(EMAIL, good)
     assert await store.load(EMAIL) == good
     assert await store.load("other@example.com") == good
+
+
+async def test_expired_entry_keeps_its_refresh_token() -> None:
+    store = FileStore()
+    for tokens in (CachedTokens("id", "ref", 0), CachedTokens("id", "", 0.0)):
+        await store.save(EMAIL, tokens)
+        assert await store.load(EMAIL) == tokens
 
 
 async def test_token_file_that_is_not_utf8_is_moved_aside() -> None:
