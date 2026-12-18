@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 from typer.testing import CliRunner
 
 from quilt_hp.cli import main as cli_main
+from quilt_hp.cli import session
 from quilt_hp.client import QuiltClient
 from quilt_hp.models.diagnostics import (
     IndoorUnitDiagnostics,
@@ -352,8 +353,8 @@ class _FakeDiagClient:
 
 def test_cli_diagnostics_summary_and_faults_only_and_json() -> None:
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", "Home")),
-        patch.object(cli_main, "QuiltClient", _FakeDiagClient),
+        patch.object(session, "resolve", return_value=("user@example.com", "Home")),
+        patch.object(session, "QuiltClient", _FakeDiagClient),
     ):
         summary = runner.invoke(cli_main.app, ["diagnostics"])
         faults_only = runner.invoke(cli_main.app, ["diagnostics", "--faults-only"])

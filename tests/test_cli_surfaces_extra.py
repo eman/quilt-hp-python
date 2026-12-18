@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from quilt_hp import __version__ as package_version
 from quilt_hp.cli import main as cli_main
+from quilt_hp.cli import session
 from quilt_hp.exceptions import QuiltAuthError, QuiltError
 from quilt_hp.models.enums import HVACMode
 
@@ -89,8 +90,8 @@ class _FakeClient:
 def test_presets_schedules_energy_and_set_commands() -> None:
     _FakeClient.set_calls.clear()
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", "Home")),
-        patch.object(cli_main, "QuiltClient", _FakeClient),
+        patch.object(session, "resolve", return_value=("user@example.com", "Home")),
+        patch.object(session, "QuiltClient", _FakeClient),
     ):
         presets = runner.invoke(cli_main.app, ["presets"])
         schedules = runner.invoke(cli_main.app, ["schedules"])
@@ -112,7 +113,7 @@ def test_presets_schedules_energy_and_set_commands() -> None:
     assert set_ok.exit_code == 0
     assert _FakeClient.set_calls
     space_id, mode, heat, cool = _FakeClient.set_calls[0]
-    assert space_id == "space-1"
+    assert space_id.id == "space-1"  # the room itself, not its ID
     assert mode == HVACMode.COOL
     assert heat == 19.0
     assert cool == 24.0
@@ -124,8 +125,8 @@ def test_set_command_errors_for_unknown_room() -> None:
             return SimpleNamespace(rooms=[])
 
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _NoRoomClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _NoRoomClient),
     ):
         result = runner.invoke(cli_main.app, ["set", "Missing Room", "--mode", "COOL"])
 
@@ -142,8 +143,8 @@ def test_set_command_without_options_is_an_error() -> None:
 
 def test_set_command_rejects_fallback_modes() -> None:
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _FakeClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _FakeClient),
     ):
         result = runner.invoke(cli_main.app, ["set", "Living Room", "--mode", "FALLBACK_AUTO"])
 
@@ -174,7 +175,7 @@ def test_tui_command_handles_missing_optional_dependency(monkeypatch) -> None:  
         return original_import(name, globals, locals, fromlist, level)
 
     monkeypatch.setattr("builtins.__import__", _fake_import)
-    with patch.object(cli_main, "_resolve", return_value=("user@example.com", None)):
+    with patch.object(session, "resolve", return_value=("user@example.com", None)):
         result = runner.invoke(cli_main.app, ["tui"])
     assert result.exit_code == 1
 
@@ -193,7 +194,7 @@ def test_tui_command_runs_when_module_available(monkeypatch) -> None:  # type: i
     fake_module.QuiltApp = _FakeApp  # type: ignore[attr-defined]
     monkeypatch.setitem(__import__("sys").modules, "quilt_hp.cli.tui", fake_module)
 
-    with patch.object(cli_main, "_resolve", return_value=("user@example.com", None)):
+    with patch.object(session, "resolve", return_value=("user@example.com", None)):
         result = runner.invoke(cli_main.app, ["tui"])
 
     assert result.exit_code == 0
@@ -202,13 +203,13 @@ def test_tui_command_runs_when_module_available(monkeypatch) -> None:  # type: i
 
 def test_resolve_without_email_exits(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     monkeypatch.setattr(
-        cli_main, "_settings", SimpleNamespace(load=lambda: SimpleNamespace(email=None, home=None))
+        session, "settings", SimpleNamespace(load=lambda: SimpleNamespace(email=None, home=None))
     )
-    monkeypatch.setattr(cli_main, "_store", SimpleNamespace(list_emails=lambda: []))
+    monkeypatch.setattr(session, "store", SimpleNamespace(list_emails=lambda: []))
 
     with patch.object(cli_main.console, "print"):
         try:
-            cli_main._resolve(None, None)
+            session.resolve(None, None)
             raise AssertionError("expected typer.Exit")
         except cli_main.typer.Exit as exc:
             assert exc.exit_code == 1
@@ -223,8 +224,8 @@ def test_energy_day_branch_uses_space_fallback_name() -> None:
             return SimpleNamespace(timezone="UTC", spaces=[])
 
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _EnergyClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _EnergyClient),
     ):
         result = runner.invoke(cli_main.app, ["energy", "--period", "day"])
 
@@ -238,8 +239,8 @@ def test_info_command_handles_auth_errors() -> None:
             raise QuiltAuthError("bad credentials")
 
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _AuthErrorClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _AuthErrorClient),
     ):
         result = runner.invoke(cli_main.app, ["info"])
 
@@ -253,8 +254,8 @@ def test_info_command_handles_quilt_errors() -> None:
             raise QuiltError("snapshot unavailable")
 
     with (
-        patch.object(cli_main, "_resolve", return_value=("user@example.com", None)),
-        patch.object(cli_main, "QuiltClient", _QuiltErrorClient),
+        patch.object(session, "resolve", return_value=("user@example.com", None)),
+        patch.object(session, "QuiltClient", _QuiltErrorClient),
     ):
         result = runner.invoke(cli_main.app, ["info"])
 

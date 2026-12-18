@@ -55,6 +55,8 @@
   (`missing_blocks`), instead of guessing from empty values. A block that was sent is taken as it
   is, so a value that was cleared is now cleared in the snapshot too, also for a Dial's Wi-Fi.
 - `QuiltSmartModule.controls_absent` is now a read-only property.
+- `quilt set` no longer fetches the system again to find the room or unit it is about to change,
+  except the unit when `--fan` is combined with another change.
 
 ## [0.7.4] - 2026-12-18
 

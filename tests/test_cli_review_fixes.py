@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from quilt_hp.cli import main as cli_main
+from quilt_hp.cli import output, session
 from quilt_hp.cli.settings import Settings, SettingsStore
 from quilt_hp.client import QuiltClient
 from quilt_hp.models.system import SystemInfo
@@ -30,7 +30,7 @@ async def test_exact_home_name_wins_over_substring(wanted: str, chosen: str) -> 
 
 
 def test_json_output_has_no_nan(capsys: pytest.CaptureFixture[str]) -> None:
-    cli_main._print_json({"a": float("nan"), "b": [1.5, float("inf")], "c": {"d": 2}})
+    output.print_json({"a": float("nan"), "b": [1.5, float("inf")], "c": {"d": 2}})
     assert json.loads(capsys.readouterr().out) == {"a": None, "b": [1.5, None], "c": {"d": 2}}
 
 
@@ -39,12 +39,12 @@ def test_switching_account_drops_saved_home(
 ) -> None:
     store = SettingsStore(tmp_path / "settings.json")
     store.save(Settings(email="a@example.com", home="A House"))
-    monkeypatch.setattr(cli_main, "_settings", store)
+    monkeypatch.setattr(session, "settings", store)
 
-    assert cli_main._resolve(None, None) == ("a@example.com", "A House")
-    assert cli_main._resolve("b@example.com", None) == ("b@example.com", None)
+    assert session.resolve(None, None) == ("a@example.com", "A House")
+    assert session.resolve("b@example.com", None) == ("b@example.com", None)
     # Naming a home with the new account works too.
-    assert cli_main._resolve("c@example.com", "C Flat") == ("c@example.com", "C Flat")
+    assert session.resolve("c@example.com", "C Flat") == ("c@example.com", "C Flat")
     # Nothing is saved until it has worked.
     assert (store.load().email, store.load().home) == ("a@example.com", "A House")
     store.remember_account("b@example.com", None)

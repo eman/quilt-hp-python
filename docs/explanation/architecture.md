@@ -41,7 +41,9 @@ The **wire artifacts** (`src/quilt_hp/_proto/`) change when the proto definition
 
 ### CLI/TUI surface
 
-`cli/main.py` provides Typer commands (`login`, `info`, `devices`, `values`, `diagnostics`, `presets`, `schedules`, `energy`, `set`, `tui`) that drive `QuiltClient` and format output using Rich.
+`cli/main.py` provides Typer commands (`login`, `info`, `devices`, `values`, `diagnostics`, `presets`, `schedules`, `energy`, `set`, `tui`) that drive `QuiltClient` and format output using Rich. It holds the app, `login`, `set` and `tui`; `cli/inventory.py` has `info`, `devices` and `values`, and `cli/reports.py` has `diagnostics`, `presets`, `schedules` and `energy`.
+
+The commands share `cli/session.py` (account, client and error handling), `cli/output.py` (console, JSON output and number formats) and `cli/payloads.py` (the dicts behind the JSON output).
 
 `cli/tui/` is the Textual full-screen app (`quilt tui`): a Home screen with every room and a "needs attention" list, a Room screen per room (Overview, Climate, Schedule, Energy, Devices), whole-house Devices and Energy screens, and a help screen generated from each screen's key bindings. Pure functions in `cli/tui/views.py` turn a `SystemSnapshot` into what each screen shows, and `cli/tui/controls.py` holds the control decisions (which mode comes next, which setpoint `+`/`−` changes); both are unit-tested without Textual, and every screen has snapshot tests. Neither the CLI nor the TUI contains business logic.
 
