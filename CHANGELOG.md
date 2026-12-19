@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.7.6] - 2026-12-19
+
+The library starts faster and uses less memory without boto3, and the TUI's Devices screen no longer
+leaks.
+
 ### Fixed
 - **TUI: the Devices screen no longer uses more and more memory.** Every live update rebuilt the
   footer, and Textual keeps the replaced footer keys until the screen closes. The footer is now
@@ -12,8 +17,8 @@
   requests, now sent over plain HTTPS. `import quilt_hp` is faster and uses less memory, a token
   refresh no longer builds an AWS client, and AWS profiles and config files have no effect.
   Retries, timeouts and proxy variables work as before, except that a proxy with an `https://`
-  address is refused; certificates come from the system and
-  `certifi`, so `AWS_CA_BUNDLE` and `REQUESTS_CA_BUNDLE` are no longer read (`SSL_CERT_FILE` is).
+  address is refused. Certificates come from the system and `certifi`, so `AWS_CA_BUNDLE` and
+  `REQUESTS_CA_BUNDLE` are no longer read (`SSL_CERT_FILE` is).
   Code that relied on this library to install `boto3` must now depend on it itself.
 - **TUI:** live updates on the Home and Devices screens rewrite only the table cells that changed,
   instead of the whole table.
