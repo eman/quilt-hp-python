@@ -12,9 +12,11 @@ import pytest
 pytest.importorskip("textual")
 
 import time_machine
-from textual.widgets import DataTable
+from rich.text import Text
+from textual.widgets import DataTable, Footer
 
 from quilt_hp.cli.tui import DevicesScreen, HomeScreen, RoomScreen
+from quilt_hp.cli.tui.base import selected_key, show_rows
 from quilt_hp.cli.tui.controls import STEP_C
 from quilt_hp.cli.tui.dialogs import ConfirmScreen
 from tests.tui_harness import FROZEN_NOW, FakeClient, make_app
@@ -539,3 +541,71 @@ def test_self_test_text_skips_stale_coordination() -> None:
     )
     assert stale.effective_test_mode is IndoorUnitTestMode.COMMISSIONING
     assert _self_test(stale) == "running (commissioning)"
+
+
+async def test_live_updates_do_not_rebuild_the_devices_footer(tmp_path: Path, frozen: Any) -> None:
+    """Textual keeps replaced footer keys until the screen closes, so this leaked memory."""
+    async with make_app(tmp_path).run_test(size=(100, 30)) as pilot:
+        await _home_on(pilot, "Family Room")
+        await pilot.press("d")
+        await _wait_for(pilot, lambda: isinstance(pilot.app.screen, DevicesScreen))
+        await pilot.pause(0.2)
+        screen = pilot.app.screen
+        keys = list(screen.query_one(Footer).children)
+        assert keys
+        dial = next(c for c in pilot.app.snapshot.controllers if c.is_online)
+        for seconds in range(5):
+            fresh = replace(dial, state_updated_at=FROZEN_NOW + timedelta(seconds=seconds))
+            pilot.app._dispatch_update("controller", fresh)
+            await pilot.pause(0.05)
+        assert list(screen.query_one(Footer).children) == keys
+
+        assert screen.check_action("self_test", ()) is True
+        await pilot.press("down")  # from the indoor unit to the Dial, which has other actions
+        await _wait_for(pilot, lambda: list(screen.query_one(Footer).children) != keys)
+        assert screen.check_action("self_test", ()) is None
+
+
+async def test_live_updates_change_the_row_and_keep_the_selection(
+    tmp_path: Path, frozen: Any
+) -> None:
+    async with make_app(tmp_path).run_test(size=(100, 30)) as pilot:
+        home = await _home_on(pilot, "Family Room")
+        table = home.query_one("#home-rooms", DataTable)
+        room = next(s for s in pilot.app.snapshot.rooms if s.name == "Family Room")
+        assert room.state is not None
+        warmer = replace(room, state=replace(room.state, ambient_temperature_c=31.0))
+        pilot.app._snapshot = replace(
+            pilot.app.snapshot,
+            spaces=[warmer if s.id == room.id else s for s in pilot.app.snapshot.spaces],
+        )
+        home.catch_up()
+        await pilot.pause()
+        assert str(table.get_cell(room.id, "Now")) == home._deg(31.0)
+        assert home.selected_space_id == room.id
+
+
+async def test_show_rows_writes_only_what_differs(tmp_path: Path, frozen: Any) -> None:
+    async with make_app(tmp_path).run_test(size=(100, 30)) as pilot:
+        await _home_on(pilot, "Family Room")
+        table: DataTable[Any] = DataTable(cursor_type="row")
+        await pilot.app.screen.mount(table)
+        table.add_column("a", key="a")
+        table.add_column("b", key="b")
+        show_rows(table, [("1", (Text("x"), Text("ok", style="green"))), ("2", (Text("y"), "n"))])
+        table.move_cursor(row=1)
+        kept = table.get_cell("1", "a")
+
+        # The same words in another colour are a change; an equal cell isn't written again.
+        show_rows(table, [("1", (Text("x"), Text("ok", style="red"))), ("2", (Text("y"), "n"))])
+        assert table.get_cell("1", "b").style == "red"
+        assert table.get_cell("1", "a") is kept
+        assert selected_key(table) == "2"
+
+        show_rows(table, [("0", ("w", "n")), ("1", ("x", "n")), ("2", ("y", "n"))])
+        assert [k.value for k in table.rows] == ["0", "1", "2"]
+        assert selected_key(table) == "2"
+        show_rows(table, [("0", ("w", "n"))])
+        assert selected_key(table) == "0"
+        show_rows(table, [])
+        assert selected_key(table) is None
