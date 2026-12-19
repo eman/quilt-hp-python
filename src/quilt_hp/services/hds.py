@@ -29,7 +29,7 @@ from quilt_hp.models.software_update import SoftwareUpdateInfo
 from quilt_hp.models.space import Space
 from quilt_hp.models.system import SystemSnapshot
 from quilt_hp.services import grpc_call
-from quilt_hp.services.space_controls import check_setpoint, plan_space_controls
+from quilt_hp.services.space_controls import plan_preset_setpoints, plan_space_controls
 
 logger = logging.getLogger(__name__)
 
@@ -338,7 +338,8 @@ class HomeDatastoreService:
 
         Raises:
             ValueError: if a setpoint is given for DRY mode, which has none, or is not
-                between 8 and 40 °C.
+                between 8 and 40 °C. 0, which a preset stores for a setpoint its mode
+                doesn't have, counts as not given.
         """
         _require_blocks(snapshot_space, "controls")
         controls = plan_space_controls(
@@ -604,11 +605,21 @@ class HomeDatastoreService:
     ) -> ComfortSetting:
         """Update a comfort setting preset.
 
+        When the mode or a setpoint changes, the setpoints follow the rules for a room: unless
+        the preset is off or Dry, a placeholder that isn't replaced becomes
+        ``DEFAULT_HEAT_SETPOINT_C`` / ``DEFAULT_COOL_SETPOINT_C``, and Auto keeps cooling at
+        least 2.5 °C above heating.
+
         Raises:
-            ValueError: if a setpoint is given that is not between 8 and 40 °C.
+            ValueError: if a setpoint is given that is not between 8 and 40 °C, or if Auto's
+                gap would put the cooling setpoint above 40 °C.
         """
-        check_setpoint("heat_setpoint_c", heat_setpoint_c)
-        check_setpoint("cool_setpoint_c", cool_setpoint_c)
+        heat, cool = plan_preset_setpoints(
+            setting,
+            mode=hvac_mode,
+            heat_setpoint_c=heat_setpoint_c,
+            cool_setpoint_c=cool_setpoint_c,
+        )
         if fan_speed is not None:
             fan_mode_val, fan_pct = fan_speed.to_wire()
         else:
@@ -624,12 +635,8 @@ class HomeDatastoreService:
             attributes=hds.ComfortSettingAttributes(
                 updated_ts=_now_ts(),
                 name=name if name is not None else setting.name,
-                heating_temperature_setpoint_c=(
-                    heat_setpoint_c if heat_setpoint_c is not None else setting.heating_setpoint_c
-                ),
-                cooling_temperature_setpoint_c=(
-                    cool_setpoint_c if cool_setpoint_c is not None else setting.cooling_setpoint_c
-                ),
+                heating_temperature_setpoint_c=heat,
+                cooling_temperature_setpoint_c=cool,
                 hvac_mode=cast(
                     "hds.HVACMode.ValueType",
                     hvac_mode.value

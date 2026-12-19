@@ -11,8 +11,9 @@ from quilt_hp.const import (
     LOUVER_FIXED_POSITION_SENTINEL,
 )
 from quilt_hp.models._helpers import (
-    controls_updated_at,
     enum_or,
+    filled_controls,
+    header_updated_at,
     lookup_hardware,
     missing_blocks,
     present_submsg,
@@ -656,8 +657,7 @@ def _settings(proto: Any) -> IndoorUnitSettings:
     )
 
 
-def _controls(proto: Any) -> IndoorUnitControls:
-    c: Any = present_submsg(proto, "controls")
+def _controls(c: Any) -> IndoorUnitControls:
     if c is None:
         return IndoorUnitControls(
             fan_speed=FanSpeed.from_wire(0, 0.0),
@@ -746,6 +746,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
     """
     p: Any = proto
     rel: Any = present_submsg(proto, "relationships")
+    controls: Any = filled_controls(proto)
     return IndoorUnit(
         id=p.header.object_id,
         system_id=p.header.system_id,
@@ -754,7 +755,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
         hardware_id=rel.hardware_id if rel is not None else "",
         qsm_id=(rel.quilt_smart_module_id or None) if rel is not None else None,
         settings=_settings(p),
-        controls=_controls(p),
+        controls=_controls(controls),
         state=_state(p),
         hvac_inputs=_hvac_inputs(p),
         conditions=_conditions(p),
@@ -769,9 +770,10 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
         climate=_climate_state(p),
         test_state=_test_state(p),
         created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
-        controls_written_at=written_at(p, "controls"),
+        controls_written_at=header_updated_at(p) if controls is not None else None,
         settings_written_at=written_at(p, "settings"),
-        controls_updated_at=controls_updated_at(p),
-        missing_blocks=missing_blocks(p, "settings", "controls", "state", "relationships"),
+        controls_updated_at=timestamp_or_none(getattr(controls, "updated_ts", None)),
+        missing_blocks=missing_blocks(p, "settings", "state", "relationships")
+        | ({"controls"} if controls is None else frozenset()),
         **_hardware(hw_map, rel.hardware_id if rel is not None else ""),
     )

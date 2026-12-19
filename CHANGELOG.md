@@ -22,7 +22,11 @@
 - **Impossible setpoints raise `ValueError`.** `set_space()`, `update_comfort_setting()` and
   `apply_temperatures()` sent NaN, infinity or any other number; they now accept 8–40 °C.
   `quilt set --heat nan` reported success. In Auto, heating above 37.5 °C is refused too, since
-  cooling is kept 2.5 °C above it.
+  cooling is kept 2.5 °C above it. `set_space()` takes 0, which a preset stores for a setpoint its
+  mode doesn't have, as not given.
+- **Changing a preset no longer stores placeholders as targets.** `update_comfort_setting()` with a new
+  mode saved an Off preset's 8 °C / 40 °C as they were. Placeholders now become 20 °C / 26 °C, and in
+  Auto cooling is kept 2.5 °C above heating, as for a room.
 - **CLI and TUI:** a mistyped `--home` or `--email` is no longer saved and used by later commands.
   They are remembered once they have worked, and `quilt login --home` reports an unknown home.
 - **Changing a partial object no longer erases settings.** An object taken straight from a stream
@@ -34,11 +38,13 @@
   kept returning the cached snapshot after `close()`; it now raises `QuiltError`.
 - **No second token refresh for a late rejection.** A call rejected with a token that had already been
   replaced refreshed the new one again. `TokenRefreshContext.rejected_token` now says which token
-  was rejected.
+  was rejected. If the new one has expired too, as it can for a stream that stays open for hours,
+  it is refreshed.
 - **`unsubscribe()` removes a topic that was subscribed twice.** One copy stayed and came back on the
   next reconnect.
 - **Signing in works with an `AWS_PROFILE` that doesn't exist.** It isn't needed and is now ignored;
-  it raised a botocore exception. An AWS config file that can't be parsed raises `QuiltAuthError`.
+  it raised a botocore exception. An AWS config file that can't be parsed raises
+  `QuiltConnectionError`, which a running stream retries.
 - **CLI:** a token file that isn't UTF-8 is moved aside like any other corrupt one, and a malformed
   entry, such as one with a non-numeric expiry, counts as not logged in. Both stopped every command,
   `quilt login` included.
@@ -53,7 +59,8 @@
 
 - `SystemSnapshot.apply_*` keeps an existing block only when the update left it out
   (`missing_blocks`), instead of guessing from empty values. A block that was sent is taken as it
-  is, so a value that was cleared is now cleared in the snapshot too, also for a Dial's Wi-Fi.
+  is, so a value that was cleared is now cleared in the snapshot too, also for a Dial's Wi-Fi. A
+  room's or indoor unit's `controls` with nothing but a date count as left out.
 - `QuiltSmartModule.controls_absent` is now a read-only property.
 - `quilt set` no longer fetches the system again to find the room or unit it is about to change,
   except the unit when `--fan` is combined with another change.

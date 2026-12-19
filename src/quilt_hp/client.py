@@ -22,7 +22,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol, Self, TypeVar, cast
 
-from quilt_hp.auth import OtpCallback, authenticate
+from quilt_hp.auth import OtpCallback, authenticate, load_tokens
 from quilt_hp.const import Environment
 from quilt_hp.exceptions import QuiltAuthError, QuiltError, QuiltNotFoundError
 from quilt_hp.models.enums import FastUpdateReason, HVACMode
@@ -273,7 +273,8 @@ class QuiltClient:
         at once, only the first waiter performs the Cognito refresh; the
         rest observe the already-updated token and return. So does a call
         whose rejected token (``context.rejected_token``) was replaced before
-        its rejection arrived.
+        its rejection arrived, unless the replacement has expired since: a
+        stream can outlive several tokens.
         """
         resolved_context = context or TokenRefreshContext(
             reason=TokenRefreshReason.EXPIRED_CACHED_TOKEN,
@@ -281,7 +282,11 @@ class QuiltClient:
         )
         token_before = resolved_context.rejected_token or self._token
         async with self._auth_lock:
-            if self._token is not None and self._token != token_before:
+            if (
+                self._token is not None
+                and self._token != token_before
+                and not await self._token_expired()
+            ):
                 logger.debug("Token already refreshed by a concurrent caller")
                 return
             self._token = await authenticate(
@@ -291,6 +296,11 @@ class QuiltClient:
                 refresh_hooks=self._token_refresh_hooks,
                 refresh_policy=self._token_refresh_policy,
             )
+
+    async def _token_expired(self) -> bool:
+        """True if the token store says the token in use has expired."""
+        stored = await load_tokens(self._token_store, self._email)
+        return stored is not None and stored.id_token == self._token and stored.is_expired
 
     # --- System discovery ---
 
@@ -513,7 +523,8 @@ class QuiltClient:
 
         Raises:
             ValueError: if a setpoint is given for DRY mode, which has none, or is not
-                between 8 and 40 °C.
+                between 8 and 40 °C. 0, which a preset stores for a setpoint its mode
+                doesn't have, counts as not given.
         """
         hds = self._connected().hds
         snapshot: SystemSnapshot | None = None
@@ -701,6 +712,9 @@ class QuiltClient:
         fan_speed: FanSpeed | None = None,
     ) -> ComfortSetting:
         """Update a comfort setting preset.
+
+        A change of mode or setpoint also replaces placeholder setpoints and keeps Auto's
+        gap (see ``HomeDatastoreService.update_comfort_setting``).
 
         Args:
             setting: A ``ComfortSetting`` object (no snapshot lookup needed)
