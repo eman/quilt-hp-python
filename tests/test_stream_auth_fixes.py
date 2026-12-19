@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
@@ -11,8 +12,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import grpc
 import grpc.aio
 import pytest
-from botocore.exceptions import EndpointConnectionError
 
+import quilt_hp._cognito as _cognito
 import quilt_hp.auth as auth
 from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp._proto import quilt_notifier_pb2 as notifier
@@ -247,31 +248,25 @@ class _Store:
         pass
 
 
-def _offline_cognito() -> MagicMock:
-    cognito = MagicMock()
-    cognito.initiate_auth.side_effect = EndpointConnectionError(endpoint_url="https://cognito")
-    return cognito
+@pytest.fixture
+def offline(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_cognito, "_BACKOFF_S", 0.0)
+    monkeypatch.setattr(_cognito, "_post", MagicMock(side_effect=OSError("no route to host")))
 
 
-async def test_refresh_network_fault_is_connection_error_and_reported() -> None:
+async def test_refresh_network_fault_is_connection_error_and_reported(offline: None) -> None:
     hooks = MagicMock()
     hooks.on_refresh_start = AsyncMock()
     hooks.on_refresh_failure = AsyncMock()
     otp = MagicMock(return_value="123456")
-    with (
-        patch.object(auth, "_make_cognito_client", _offline_cognito),
-        pytest.raises(QuiltConnectionError, match="sign-in service"),
-    ):
+    with pytest.raises(QuiltConnectionError, match="sign-in service"):
         await auth.authenticate("user@example.com", otp, _Store(), refresh_hooks=hooks)
     hooks.on_refresh_failure.assert_awaited_once()
     otp.assert_not_called()  # the refresh token is fine; don't ask for a new code
 
 
-async def test_login_network_fault_is_connection_error() -> None:
-    with (
-        patch.object(auth, "_make_cognito_client", _offline_cognito),
-        pytest.raises(QuiltConnectionError),
-    ):
+async def test_login_network_fault_is_connection_error(offline: None) -> None:
+    with pytest.raises(QuiltConnectionError):
         await auth.authenticate("user@example.com", lambda _email: "123456")
 
 
@@ -402,28 +397,23 @@ def test_debounced_qsm_keeps_the_older_updates_blocks() -> None:
 
 
 def _cognito_error(code: str, status: int) -> MagicMock:
-    from botocore.exceptions import ClientError
-
-    cognito = MagicMock()
-    cognito.initiate_auth.side_effect = ClientError(
-        {
-            "Error": {"Code": code, "Message": "nope"},
-            "ResponseMetadata": {"HTTPStatusCode": status},
-        },
-        "InitiateAuth",
+    return MagicMock(
+        return_value=(status, json.dumps({"__type": code, "message": "nope"}).encode())
     )
-    return cognito
 
 
 @pytest.mark.parametrize(
     ("code", "status"),
     [("TooManyRequestsException", 400), ("InternalErrorException", 500), ("Other", 503)],
 )
-async def test_busy_cognito_is_a_connection_error_not_a_rejection(code: str, status: int) -> None:
+async def test_busy_cognito_is_a_connection_error_not_a_rejection(
+    code: str, status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Throttling and server faults say nothing about the token: the stream should retry."""
+    monkeypatch.setattr(_cognito, "_BACKOFF_S", 0.0)
     otp = MagicMock(return_value="123456")
     with (
-        patch.object(auth, "_make_cognito_client", lambda: _cognito_error(code, status)),
+        patch.object(_cognito, "_post", _cognito_error(code, status)),
         pytest.raises(QuiltConnectionError, match="unavailable"),
     ):
         await auth.authenticate("user@example.com", otp, _Store())
@@ -432,9 +422,7 @@ async def test_busy_cognito_is_a_connection_error_not_a_rejection(code: str, sta
 
 async def test_rejected_refresh_token_is_still_an_auth_error() -> None:
     with (
-        patch.object(
-            auth, "_make_cognito_client", lambda: _cognito_error("NotAuthorizedException", 400)
-        ),
+        patch.object(_cognito, "_post", _cognito_error("NotAuthorizedException", 400)),
         pytest.raises(QuiltAuthError, match="NotAuthorizedException"),
     ):
         await auth.authenticate("user@example.com", None, _Store())
