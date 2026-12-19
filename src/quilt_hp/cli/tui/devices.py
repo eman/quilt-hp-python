@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -13,7 +12,7 @@ from textual.binding import Binding
 from textual.containers import VerticalScroll
 from textual.widgets import DataTable, Footer, Header, Static
 
-from quilt_hp.cli.tui.base import LiveScreen
+from quilt_hp.cli.tui.base import LiveScreen, selected_key, show_rows
 from quilt_hp.cli.tui.dialogs import ConfirmScreen, TextDialog
 from quilt_hp.cli.tui.format import _tc
 from quilt_hp.cli.tui.views import (
@@ -94,6 +93,7 @@ class DevicesScreen(LiveScreen):
         super().__init__(snapshot, client)
         self._rows: list[DeviceView] = []
         self._raw = False
+        self._footer_kind: DeviceKind | None = None  # the kind of device the footer is for
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -114,28 +114,22 @@ class DevicesScreen(LiveScreen):
 
     def render_all(self) -> None:
         table: DataTable[Any] = self.query_one("#devices-table", DataTable)
-        selected = self._selected_key()
         self._rows = device_views(self.snapshot, datetime.now(tz=UTC))
-        table.clear()
-        for row in self._rows:
-            table.add_row(*_cells(row), key=f"{row.kind.name}:{row.device_id}")
-        keys = [f"{r.kind.name}:{r.device_id}" for r in self._rows]
-        if keys:
-            table.move_cursor(row=keys.index(selected) if selected in keys else 0)
+        show_rows(table, [(f"{r.kind.name}:{r.device_id}", _cells(r)) for r in self._rows])
         self._render_detail()
 
     def _selected_key(self) -> str | None:
-        table: DataTable[Any] = self.query_one("#devices-table", DataTable)
-        if not table.row_count:
-            return None
-        with contextlib.suppress(Exception):
-            return str(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value)
-        return None
+        return selected_key(self.query_one("#devices-table", DataTable))
 
     def _render_detail(self) -> None:
         wrap = self.query_one("#devices-detail-wrap")
-        key = self._selected_key()
-        row = next((r for r in self._rows if f"{r.kind.name}:{r.device_id}" == key), None)
+        row = self._selected_row()
+        # The actions offered depend only on the kind. Textual keeps every old footer key
+        # until the screen closes, so rebuild the footer only when the kind changes.
+        kind = row.kind if row is not None else None
+        if kind != self._footer_kind:
+            self._footer_kind = kind
+            self.refresh_bindings()
         if row is None:
             wrap.border_title = "Details"
             self.query_one("#devices-detail", Static).update(Text("No devices.", style="dim"))
@@ -152,7 +146,6 @@ class DevicesScreen(LiveScreen):
     @on(DataTable.RowHighlighted, "#devices-table")
     def _on_highlight(self, _event: DataTable.RowHighlighted) -> None:
         self._render_detail()
-        self.refresh_bindings()
 
     def _selected_row(self) -> DeviceView | None:
         key = self._selected_key()

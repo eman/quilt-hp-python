@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -14,7 +13,7 @@ from textual.containers import Horizontal
 from textual.widgets import DataTable, Footer, Header, Static
 from textual.widgets.data_table import ColumnKey
 
-from quilt_hp.cli.tui.base import LiveScreen
+from quilt_hp.cli.tui.base import LiveScreen, selected_key, show_rows
 from quilt_hp.cli.tui.controls import next_mode, nudge_setpoint, room_lock, send_space_change
 from quilt_hp.cli.tui.dialogs import ConfirmScreen
 from quilt_hp.cli.tui.format import _fmt_state, _tc
@@ -143,14 +142,11 @@ class HomeScreen(LiveScreen):
 
     def _render_rooms(self) -> None:
         table: DataTable[Any] = self.query_one("#home-rooms", DataTable)
-        selected = self.selected_space_id
-        table.columns[ColumnKey("Now")].label = Text(f"Now {'°F' if self.use_f else '°C'}")
-        table.clear()
-        for view in self._views:
-            table.add_row(*self._row(view), key=view.space_id)
-        if self._views:
-            ids = [v.space_id for v in self._views]
-            table.move_cursor(row=ids.index(selected) if selected in ids else 0)
+        now = table.columns[ColumnKey("Now")]
+        label = Text(f"Now {'°F' if self.use_f else '°C'}")
+        relabelled = now.label != label
+        now.label = label
+        show_rows(table, [(v.space_id, self._row(v)) for v in self._views], rebuild=relabelled)
 
     def _row(self, v: RoomView) -> tuple[Text, ...]:
         today = self._today_kwh.get(v.space_id) if self._today_kwh is not None else None
@@ -206,12 +202,7 @@ class HomeScreen(LiveScreen):
 
     @property
     def selected_space_id(self) -> str | None:
-        table: DataTable[Any] = self.query_one("#home-rooms", DataTable)
-        if not table.row_count:
-            return None
-        with contextlib.suppress(Exception):
-            return str(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value)
-        return None
+        return selected_key(self.query_one("#home-rooms", DataTable))
 
     def _selected_view(self) -> RoomView | None:
         space_id = self.selected_space_id

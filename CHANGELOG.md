@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+- **TUI: the Devices screen no longer uses more and more memory.** Every live update rebuilt the
+  footer, and Textual keeps the replaced footer keys until the screen closes. The footer is now
+  rebuilt only when a different kind of device is selected.
+
+### Changed
+- **TUI:** live updates on the Home and Devices screens rewrite only the table cells that changed,
+  instead of the whole table.
+
 ## [0.7.5] - 2026-12-19
 
 Setpoint placeholders are never sent as a room's or preset's target, changing a partial object no

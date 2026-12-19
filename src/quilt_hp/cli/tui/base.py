@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import contextlib
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from textual.screen import Screen
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from textual.widgets import DataTable
+
     from quilt_hp.client import QuiltClient
     from quilt_hp.models.system import SystemSnapshot
 
@@ -22,6 +26,48 @@ class SnapshotHost(Protocol):
     def snapshot(self) -> SystemSnapshot | None: ...
 
     def update_snapshot(self, snap: SystemSnapshot) -> None: ...
+
+
+def selected_key(table: DataTable[Any]) -> str | None:
+    """The key of the row under the cursor, or ``None`` if there isn't one."""
+    if not table.row_count:
+        return None
+    with contextlib.suppress(Exception):
+        return str(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value)
+    return None
+
+
+def _same_cell(old: object, new: object) -> bool:
+    # Text.__eq__ ignores the base style, so a change of colour alone would look equal.
+    return old == new and getattr(old, "style", None) == getattr(new, "style", None)
+
+
+def show_rows(
+    table: DataTable[Any],
+    rows: Sequence[tuple[str, tuple[Any, ...]]],
+    *,
+    rebuild: bool = False,
+) -> None:
+    """Show ``rows`` (key and cells), keeping the selected row selected.
+
+    While the same rows are shown, only the cells that differ are written: refilling the
+    table redraws it all and posts ``RowHighlighted`` on every live update. ``rebuild``
+    refills it anyway, e.g. for a new column label.
+    """
+    keys = [key for key, _ in rows]
+    if not rebuild and [row.value for row in table.rows] == keys:
+        columns = list(table.columns)
+        for key, cells in rows:
+            for column, old, new in zip(columns, table.get_row(key), cells, strict=True):
+                if not _same_cell(old, new):
+                    table.update_cell(key, column, new, update_width=True)
+        return
+    selected = selected_key(table)
+    table.clear()
+    for key, cells in rows:
+        table.add_row(*cells, key=key)
+    if keys:
+        table.move_cursor(row=keys.index(selected) if selected in keys else 0)
 
 
 class SnapshotScreen(Screen[None]):
