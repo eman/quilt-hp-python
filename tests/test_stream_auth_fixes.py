@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -90,96 +90,106 @@ async def test_debounce_later_field_wins() -> None:
 
 
 class _Notifier(notifier_grpc.NotifierServiceServicer):
-    def __init__(self, *, unauthenticated: bool) -> None:
-        self.unauthenticated = unauthenticated
-        self.calls = 0
-
     async def Subscribe(
         self, request_iterator: AsyncIterator[notifier.SubscribeRequest], context: Any
     ) -> AsyncIterator[notifier.SubscribeResponse]:
-        self.calls += 1
-        if self.unauthenticated:
-            await context.abort(grpc.StatusCode.UNAUTHENTICATED, "token rejected")
         async for _request in request_iterator:
             response = notifier.SubscribeResponse()
             response.event.notifier_events.append(_event(_space()))
             yield response
 
 
-async def _serve(*, unauthenticated: bool) -> tuple[grpc.aio.Server, _Notifier, Any]:
+async def _serve() -> tuple[grpc.aio.Server, Any]:
     server = grpc.aio.server()
-    servicer = _Notifier(unauthenticated=unauthenticated)
-    notifier_grpc.add_NotifierServiceServicer_to_server(servicer, server)
+    notifier_grpc.add_NotifierServiceServicer_to_server(_Notifier(), server)
     port = server.add_insecure_port("127.0.0.1:0")
     await server.start()
-    return server, servicer, grpc.aio.insecure_channel(f"127.0.0.1:{port}")
+    return server, grpc.aio.insecure_channel(f"127.0.0.1:{port}")
 
 
-async def test_repeated_unauthenticated_backs_off() -> None:
-    server, servicer, channel = await _serve(unauthenticated=True)
+def _rejecting_stream(
+    refresh: Callable[[], Awaitable[None]],
+) -> tuple[NotifierStream, list[None]]:
+    """A stream whose every connection is UNAUTHENTICATED, and the list of connections made.
+
+    Not a local server: for a call it aborts at once, gRPC sometimes reports INTERNAL instead.
+    """
+    calls: list[None] = []
+
+    async def rejected() -> AsyncIterator[notifier.SubscribeResponse]:
+        calls.append(None)
+        raise grpc.aio.AioRpcError(
+            grpc.StatusCode.UNAUTHENTICATED, grpc.aio.Metadata(), grpc.aio.Metadata(), "rejected"
+        )
+        yield
+
+    stream = NotifierStream.create(MagicMock(), ["t"], authenticate=refresh, reconnect_delay_s=10)
+    stream._stub = MagicMock(Subscribe=lambda *_args, **_kwargs: rejected())
+    return stream, calls
+
+
+def _skip_waits(stream: NotifierStream, *, stop_after: int) -> list[float]:
+    """Record the waits before reconnecting instead of sleeping; the last one stops the stream."""
+    waits: list[float] = []
+
+    async def wait_for_stop(delay: float) -> bool:
+        waits.append(delay)
+        return len(waits) == stop_after
+
+    stream._wait_for_stop = wait_for_stop  # type: ignore[method-assign]
+    return waits
+
+
+async def test_repeated_unauthenticated_backs_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("quilt_hp.services.streaming.random.uniform", lambda _low, _high: 1.0)
     refreshes = 0
 
     async def refresh() -> None:
         nonlocal refreshes
         refreshes += 1
 
-    stream = NotifierStream.create(channel, ["t"], authenticate=refresh, reconnect_delay_s=0.2)
-    try:
-        await stream.start()
-        await asyncio.sleep(1.0)
-    finally:
-        await stream.stop()
-        await channel.close()
-        await server.stop(0)
-    # Without back-off this was thousands of connections per second.
-    assert servicer.calls <= 6
-    assert refreshes == servicer.calls
+    stream, calls = _rejecting_stream(refresh)
+    waits = _skip_waits(stream, stop_after=5)
+    await asyncio.wait_for(stream.run_forever(), 30)
+    # At once after the first refresh, then backing off: without that it was thousands of
+    # connections per second.
+    assert waits == [0, 20, 40, 60, 60]
+    assert refreshes == len(calls) == 5
 
 
 async def test_transient_refresh_failure_keeps_stream_retrying() -> None:
-    server, servicer, channel = await _serve(unauthenticated=True)
     errors: list[BaseException] = []
 
     async def refresh() -> None:
         raise QuiltConnectionError("sign-in service unreachable")
 
-    stream = NotifierStream.create(channel, ["t"], authenticate=refresh, reconnect_delay_s=0.05)
+    stream, calls = _rejecting_stream(refresh)
     stream.on_error(errors.append)
-    try:
-        await stream.start()
-        await asyncio.sleep(0.6)
-        assert stream.stream_state != "error"
-        assert errors == []
-        assert servicer.calls >= 2
-    finally:
-        await stream.stop()
-        await channel.close()
-        await server.stop(0)
+    waits = _skip_waits(stream, stop_after=3)
+    await asyncio.wait_for(stream.run_forever(), 30)
+    assert errors == []
+    assert stream.stream_state != "error"
+    assert len(calls) == 3
+    assert all(wait > 0 for wait in waits)
 
 
 async def test_rejected_refresh_stops_stream_with_stream_error() -> None:
-    server, _servicer, channel = await _serve(unauthenticated=True)
     errors: list[BaseException] = []
 
     async def refresh() -> None:
         raise QuiltAuthError("refresh token revoked")
 
-    stream = NotifierStream.create(channel, ["t"], authenticate=refresh, reconnect_delay_s=0.05)
+    stream, calls = _rejecting_stream(refresh)
     stream.on_error(errors.append)
-    try:
-        await stream.start()
-        await asyncio.sleep(0.3)
-    finally:
-        await stream.stop()
-        await channel.close()
-        await server.stop(0)
+    await asyncio.wait_for(stream.run_forever(), 30)
+    assert len(calls) == 1
     assert len(errors) == 1
     assert isinstance(errors[0], QuiltStreamError)
     assert isinstance(errors[0].__cause__, QuiltAuthError)
 
 
 async def test_run_forever_returns_when_stopped_from_another_task() -> None:
-    server, _servicer, channel = await _serve(unauthenticated=False)
+    server, channel = await _serve()
     stream = NotifierStream.create(channel, ["t"])
     task = asyncio.create_task(stream.run_forever())
     try:
@@ -198,7 +208,7 @@ async def test_run_forever_returns_when_stopped_from_another_task() -> None:
 
 
 async def test_run_forever_still_cancellable() -> None:
-    server, _servicer, channel = await _serve(unauthenticated=False)
+    server, channel = await _serve()
     stream = NotifierStream.create(channel, ["t"])
     task = asyncio.create_task(stream.run_forever())
     try:
