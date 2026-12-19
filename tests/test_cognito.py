@@ -181,6 +181,8 @@ async def test_gives_up_after_five_attempts(cognito: _Cognito) -> None:
     [
         ((200, b"<html>Sign in to this network</html>"), "HTTP 200"),
         ((200, ["not", "an", "object"]), "HTTP 200"),
+        ((200, {}), "HTTP 200"),
+        ((200, {"message": "Please sign in to this network"}), "HTTP 200"),
         ((302, b""), "HTTP 302"),
         ((403, b"<html>Blocked</html>"), "HTTP 403"),
         (_error("LimitExceededException"), "LimitExceededException"),
@@ -233,6 +235,23 @@ async def test_https_goes_through_the_proxy(
     thread.join()
     proxy.close()
     assert seen[0].startswith(b"CONNECT cognito-idp.us-west-2.amazonaws.com:443 ")
+
+
+async def test_a_proxy_reached_over_tls_is_refused_before_sending_anything(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    with socket.create_server(("127.0.0.1", 0)) as proxy:
+        proxy.setblocking(False)
+        monkeypatch.setenv("https_proxy", f"https://me:secret@127.0.0.1:{proxy.getsockname()[1]}")
+        with pytest.raises(QuiltConnectionError, match="only http://") as raised:
+            await _refresh()
+        assert "secret" not in str(raised.value)
+        with pytest.raises(BlockingIOError):
+            proxy.accept()  # nobody connected
+    monkeypatch.setenv("no_proxy", "amazonaws.com")
+    _cognito._check_proxy("cognito-idp.us-west-2.amazonaws.com")
 
 
 def test_the_connection_waits_longer_for_the_answer_than_to_connect(

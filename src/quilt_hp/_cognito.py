@@ -77,6 +77,16 @@ def _ssl_context() -> ssl.SSLContext:
     return context
 
 
+def _check_proxy(host: str) -> None:
+    """Refuse a proxy that is itself reached over TLS.
+
+    ``urllib`` would talk to it unencrypted, and so send it any proxy password in the clear.
+    """
+    proxy = urllib.request.getproxies().get("https", "")
+    if proxy.lower().startswith("https:") and not urllib.request.proxy_bypass(host):
+        raise ValueError("proxies with an https:// address aren't supported, only http:// ones")
+
+
 def _post(operation: str, payload: dict[str, object]) -> tuple[int, bytes]:
     """Send one request and return the HTTP status and body. Blocks: run it in a thread."""
     request = urllib.request.Request(
@@ -89,6 +99,7 @@ def _post(operation: str, payload: dict[str, object]) -> tuple[int, bytes]:
         },
     )
     # Uses the proxy that the environment names, if any.
+    _check_proxy(request.host)
     opener = urllib.request.build_opener(_HTTPSHandler(_ssl_context()), _NoRedirect())
     try:
         with opener.open(request, timeout=_READ_TIMEOUT_S) as response:
@@ -138,7 +149,11 @@ async def _attempt(operation: str, payload: dict[str, object], failure: str) -> 
         raise _RetryableError(message) from exc
 
     answer = _parse(body)
-    if status == 200 and answer is not None:
+    if (
+        status == 200
+        and answer
+        and ("AuthenticationResult" in answer or "ChallengeName" in answer)
+    ):
         return cast("dict[str, object]", answer)
 
     error = answer or {}
