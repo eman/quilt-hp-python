@@ -282,13 +282,14 @@ class QuiltClient:
         )
         token_before = resolved_context.rejected_token or self._token
         async with self._auth_lock:
-            if (
-                self._token is not None
-                and self._token != token_before
-                and not await self._token_expired()
-            ):
-                logger.debug("Token already refreshed by a concurrent caller")
-                return
+            if self._token is not None and self._token != token_before:
+                stored = await load_tokens(self._token_store, self._email)
+                if stored is None or not stored.is_expired:
+                    # Another client sharing the store may have replaced it once more.
+                    if stored is not None and stored.id_token != token_before:
+                        self._token = stored.id_token
+                    logger.debug("Token already refreshed by a concurrent caller")
+                    return
             self._token = await authenticate(
                 self._email,
                 token_store=self._token_store,
@@ -296,11 +297,6 @@ class QuiltClient:
                 refresh_hooks=self._token_refresh_hooks,
                 refresh_policy=self._token_refresh_policy,
             )
-
-    async def _token_expired(self) -> bool:
-        """True if the token store says the token in use has expired."""
-        stored = await load_tokens(self._token_store, self._email)
-        return stored is not None and stored.id_token == self._token and stored.is_expired
 
     # --- System discovery ---
 

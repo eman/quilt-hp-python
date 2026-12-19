@@ -62,12 +62,22 @@ async def test_late_rejection_of_a_replaced_token_does_not_refresh_again(
     assert refresh.await_count == 2
 
 
-@pytest.mark.parametrize(("lifetime", "expected"), [(3600, "second"), (-10, "third")])
-async def test_a_replacement_that_has_expired_too_is_refreshed(
-    monkeypatch: pytest.MonkeyPatch, lifetime: float, expected: str
+@pytest.mark.parametrize(
+    ("stored", "lifetime", "expected"),
+    [
+        ("second", 3600, "second"),
+        ("second", -10, "third"),
+        # Another client sharing the store has replaced "second".
+        ("other", 3600, "other"),
+        ("other", -10, "third"),
+        ("first", 3600, "second"),  # the rejected one: the store wasn't updated
+    ],
+)
+async def test_a_replacement_that_has_expired_too_is_replaced(
+    monkeypatch: pytest.MonkeyPatch, stored: str, lifetime: float, expected: str
 ) -> None:
     store = MemoryTokenStore()
-    await store.save(EMAIL, CachedTokens("second", "r", time.time() + lifetime))
+    await store.save(EMAIL, CachedTokens(stored, "r", time.time() + lifetime))
     refresh = AsyncMock(return_value={"IdToken": "third", "ExpiresIn": 3600})
     monkeypatch.setattr(auth, "_do_refresh", refresh)
     client = QuiltClient(EMAIL, token_store=store)
