@@ -65,7 +65,7 @@ For `apply_space()`, the logic is approximately:
 3. Apply the same logic for `state`, `settings`, and other sub-messages.
 4. After merging, call `enrich_space()` to resolve `active_comfort_setting_type` from the snapshot's comfort-setting list.
 
-Proto3 does record whether a sub-message was sent. The models keep that in `missing_blocks`: for a diff with only a temperature it is `{"settings", "controls", "relationships"}`. So an absent block is never confused with one whose values happen to be empty. Optional sub-messages, such as `occupancy`, are `None` when absent instead.
+Proto3 does record whether a sub-message was sent. The models keep that in `missing_blocks`: for a diff with only a temperature it is `{"settings", "controls", "relationships"}`. So an absent block is never confused with one whose values happen to be empty. The exception is `controls` of a room or indoor unit with nothing but a date: real ones always say more, so they count as left out. Optional sub-messages, such as `occupancy`, are `None` when absent instead.
 
 The same record protects writes. A write replaces a whole block, so writing back the placeholders of a missing one would erase the real values. If you pass a raw stream object to a client method such as `set_space()`, it first fetches the block it needs.
 

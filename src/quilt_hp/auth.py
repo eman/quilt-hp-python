@@ -88,7 +88,8 @@ def _make_cognito_client() -> _CognitoClient:
                 botocore.session.Session(session_vars={"profile": (None, None, None, None)})
             )
     except BotoCoreError as exc:  # e.g. an AWS config file that can't be parsed
-        raise QuiltAuthError(f"Could not set up the sign-in client: {exc}") from exc
+        # Says nothing about the credentials, and the file may be fixed: worth a retry.
+        raise QuiltConnectionError(f"Could not set up the sign-in client: {exc}") from exc
 
 
 def _cognito_client(session: botocore.session.Session) -> _CognitoClient:
@@ -214,7 +215,7 @@ async def _do_refresh(refresh_token: str) -> CognitoAuthResult:
         raise _unreachable(exc) from exc
 
 
-async def _load_tokens(token_store: TokenStoreLike, email: str) -> CachedTokens | None:
+async def load_tokens(token_store: TokenStoreLike, email: str) -> CachedTokens | None:
     load = token_store.load
     if inspect.iscoroutinefunction(load):
         return await cast("Callable[[str], Awaitable[CachedTokens | None]]", load)(email)
@@ -257,7 +258,7 @@ async def authenticate(
     not trusted even if unexpired — a refresh is forced.  Otherwise a
     revoked-but-unexpired token would be returned right back to the caller.
     """
-    cached = await _load_tokens(token_store, email) if token_store is not None else None
+    cached = await load_tokens(token_store, email) if token_store is not None else None
     server_rejected_token = refresh_context is not None and refresh_context.reason in (
         TokenRefreshReason.TRANSPORT_UNAUTHENTICATED,
         TokenRefreshReason.STREAM_UNAUTHENTICATED,

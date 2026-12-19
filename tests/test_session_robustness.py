@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -13,9 +15,9 @@ import pytest
 from quilt_hp import auth, transport
 from quilt_hp.cli.store import FileStore
 from quilt_hp.client import QuiltClient
-from quilt_hp.exceptions import QuiltAuthError, QuiltError
+from quilt_hp.exceptions import QuiltConnectionError, QuiltError
 from quilt_hp.services.streaming import NotifierStream
-from quilt_hp.tokens import CachedTokens, TokenRefreshContext, TokenRefreshReason
+from quilt_hp.tokens import CachedTokens, MemoryTokenStore, TokenRefreshContext, TokenRefreshReason
 from tests.client_harness import connect
 from tests.tui_harness import load_snapshot
 
@@ -58,6 +60,32 @@ async def test_late_rejection_of_a_replaced_token_does_not_refresh_again(
     assert client._token == "third"
     await client.refresh_token(_rejected(None))
     assert refresh.await_count == 2
+
+
+@pytest.mark.parametrize(
+    ("stored", "lifetime", "expected"),
+    [
+        ("second", 3600, "second"),
+        ("second", -10, "third"),
+        # Another client sharing the store has replaced "second".
+        ("other", 3600, "other"),
+        ("other", -10, "third"),
+        ("first", 3600, "second"),  # the rejected one: the store wasn't updated
+    ],
+)
+async def test_a_replacement_that_has_expired_too_is_replaced(
+    monkeypatch: pytest.MonkeyPatch, stored: str, lifetime: float, expected: str
+) -> None:
+    store = MemoryTokenStore()
+    await store.save(EMAIL, CachedTokens(stored, "r", time.time() + lifetime))
+    refresh = AsyncMock(return_value={"IdToken": "third", "ExpiresIn": 3600})
+    monkeypatch.setattr(auth, "_do_refresh", refresh)
+    client = QuiltClient(EMAIL, token_store=store)
+    client._token = "second"
+    # Callers rejected at the same time share one refresh.
+    await asyncio.gather(*(client.refresh_token(_rejected("first")) for _ in range(3)))
+    assert client._token == expected
+    assert refresh.await_count == (expected == "third")
 
 
 def test_rejected_token_is_not_shown() -> None:
@@ -136,6 +164,82 @@ async def test_stream_reports_the_token_it_was_opened_with() -> None:
     assert "first" not in repr(stream)
 
 
+async def _run_stream(client: QuiltClient, accepted: str, **kwargs: Any) -> list[str]:
+    """Run a stream until a connection with ``accepted`` is made; the tokens it tried."""
+    tried: list[str] = []
+
+    async def responses(token: str) -> Any:
+        tried.append(token)
+        if token != accepted:
+            raise _Unauthenticated
+        stream._running = False
+        return
+        yield
+
+    def subscribe(*_args: Any, metadata: Any) -> Any:
+        return responses(str(transport.sent_token(metadata)))
+
+    stream = NotifierStream.create(
+        MagicMock(),
+        ["t"],
+        metadata_provider=lambda: transport.auth_metadata(client),
+        authenticate=client.refresh_token,
+        reconnect_delay_s=0,
+        **kwargs,
+    )
+    stream._stub = MagicMock(Subscribe=subscribe)
+    await asyncio.wait_for(stream.run_forever(), 5)
+    return tried
+
+
+async def test_stream_that_outlived_two_tokens_reconnects_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store = MemoryTokenStore()
+    await store.save(EMAIL, CachedTokens("second", "r", time.time() - 10))
+    client = QuiltClient(EMAIL, token_store=store)
+    client._token = "first"
+
+    async def refresh(_refresh_token: str) -> dict[str, Any]:
+        return {"IdToken": "third", "ExpiresIn": 3600}
+
+    monkeypatch.setattr(auth, "_do_refresh", refresh)
+    real = client.refresh_token
+
+    async def replaced_meanwhile(context: TokenRefreshContext) -> None:
+        if client._token == "first":
+            client._token = "second"  # by another call, long ago: it has expired since
+        await real(context)
+
+    monkeypatch.setattr(client, "refresh_token", replaced_meanwhile)
+    assert await _run_stream(client, "third", max_reconnects=1) == ["first", "third"]
+
+
+async def test_stream_survives_a_briefly_unreadable_aws_config(
+    broken_aws: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = MemoryTokenStore()
+    await store.save(EMAIL, CachedTokens("first", "r", time.time() - 10))
+    client = QuiltClient(EMAIL, token_store=store)
+    client._token = "first"
+    make = auth._make_cognito_client
+    attempts = 0
+
+    def repaired_after_one_failure() -> Any:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return make()  # raises
+        return MagicMock(
+            initiate_auth=lambda **_: {
+                "AuthenticationResult": {"IdToken": "second", "ExpiresIn": 3600}
+            }
+        )
+
+    monkeypatch.setattr(auth, "_make_cognito_client", repaired_after_one_failure)
+    assert await _run_stream(client, "second") == ["first", "first", "second"]
+
+
 # --- topics ---
 
 
@@ -168,12 +272,14 @@ def test_unknown_aws_profile_does_not_stop_signing_in(
     assert client.meta.region_name == auth.COGNITO_REGION
 
 
-def test_unreadable_aws_config_is_a_quilt_error(
-    aws: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def broken_aws(aws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AWS_PROFILE", raising=False)
     aws.write_text("not an ini file")
-    with pytest.raises(QuiltAuthError, match="Could not set up the sign-in client"):
+
+
+def test_unreadable_aws_config_is_a_quilt_error(broken_aws: None) -> None:
+    with pytest.raises(QuiltConnectionError, match="Could not set up the sign-in client"):
         auth._make_cognito_client()
 
 

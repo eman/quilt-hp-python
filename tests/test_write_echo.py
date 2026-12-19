@@ -109,14 +109,16 @@ async def test_unspecified_fan_mode_is_not_turned_into_auto() -> None:
     request = await _sent(
         "UpdateIndoorUnit",
         hds.IndoorUnit(),
-        lambda s: s.update_indoor_unit(IndoorUnit.from_proto(_empty_controls()), led_brightness=1),
+        lambda s: s.update_indoor_unit(
+            IndoorUnit.from_proto(_controls_without_fan()), led_brightness=1
+        ),
     )
     assert request.indoor_unit.controls.fan_speed_mode == 0
 
 
-def _empty_controls() -> hds.IndoorUnit:
+def _controls_without_fan() -> hds.IndoorUnit:
     proto = hds.IndoorUnit()
-    proto.controls.SetInParent()
+    proto.controls.led_state = hds.LED_STATE_ON
     return proto
 
 

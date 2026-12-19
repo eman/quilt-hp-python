@@ -70,6 +70,19 @@ def missing_blocks(proto: object, *names: str) -> frozenset[str]:
     return frozenset(name for name in names if not proto_has_field(proto, name))
 
 
+def filled_controls(proto: object) -> object | None:
+    """The ``controls`` of a room or indoor unit, or None if absent or holding only a date.
+
+    Real controls always say more, such as the mode. Taking an empty block for values would
+    blank the snapshot, and the next write would send those blanks.
+    """
+    controls = present_submsg(proto, "controls")
+    list_fields = getattr(controls, "ListFields", None)
+    if callable(list_fields) and all(f.name == "updated_ts" for f, _ in list_fields()):
+        return None
+    return controls
+
+
 def timestamp_or_none(ts: object) -> datetime | None:
     """Convert a proto Timestamp to a datetime, or None when unset/absent."""
     if ts is None:

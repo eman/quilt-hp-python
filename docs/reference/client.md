@@ -58,7 +58,7 @@ Raised when authentication fails. Causes: invalid or expired OTP, Cognito API er
 class QuiltConnectionError(QuiltError): ...
 ```
 
-Raised when the library cannot connect to the Quilt gRPC API, or cannot reach the Cognito sign-in service during login or token refresh, or finds it throttling or failing (the credentials may still be valid).
+Raised when the library cannot connect to the Quilt gRPC API, or cannot reach the Cognito sign-in service during login or token refresh, or finds it throttling or failing (the credentials may still be valid). Also raised when an AWS config file can't be parsed, so the sign-in client can't be set up.
 
 ### `QuiltNotFoundError`
 
@@ -363,7 +363,7 @@ Updates a space's HVAC mode and/or temperature setpoints.
 
 **Returns:** Updated `Space` from the server response.
 
-**Raises:** `QuiltError` if the space is not found or the RPC fails. `ValueError` if a setpoint is outside 8–40 °C (in Auto, heating above 37.5 °C, since cooling must be 2.5 °C higher) or given for `DRY`, which has none.
+**Raises:** `QuiltError` if the space is not found or the RPC fails. `ValueError` if a setpoint is outside 8–40 °C (in Auto, heating above 37.5 °C, since cooling must be 2.5 °C higher) or given for `DRY`, which has none. 0, which a preset stores for a setpoint its mode doesn't have, counts as not given.
 
 ---
 
@@ -565,7 +565,14 @@ async def update_comfort_setting(
 ) -> ComfortSetting
 ```
 
-Updates a comfort preset. Omitted fields keep their current values.
+Updates a comfort preset. Omitted fields keep their current values, except that a change of mode or
+setpoint, unless the preset is then off or Dry, also:
+
+- replaces a placeholder (8 °C / 40 °C of an Off preset, or 0) with 20 °C for heating and 26 °C for
+  cooling;
+- in Auto, raises cooling to at least 2.5 °C above heating.
+
+**Raises:** `ValueError` if a setpoint is outside 8–40 °C (in Auto, heating above 37.5 °C).
 
 **Returns:** Updated `ComfortSetting`.
 

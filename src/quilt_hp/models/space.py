@@ -13,8 +13,9 @@ from quilt_hp.const import (
     STANDBY_HEAT_SENTINEL_C,
 )
 from quilt_hp.models._helpers import (
-    controls_updated_at,
     enum_or,
+    filled_controls,
+    header_updated_at,
     missing_blocks,
     present_submsg,
     timestamp_or_none,
@@ -210,7 +211,8 @@ class Space:
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``settings``, ``controls``, ``state``, ``relationships``.
-    The fields they hold are then placeholders, not values."""
+    The fields they hold are then placeholders, not values. ``controls`` with nothing but a
+    date count as left out."""
 
     @property
     def occupancy_state(self) -> OccupancyState | None:
@@ -307,7 +309,7 @@ def _space_from_proto(proto: object) -> Space:
             safety_heating=SafetyHeatingMode.UNSPECIFIED,
         )
 
-    c = cast("Any", present_submsg(p, "controls"))
+    c = cast("Any", filled_controls(p))
     if c is not None:
         controls = SpaceControls(
             hvac_mode=enum_or(HVACMode, c.hvac_mode, HVACMode.UNSPECIFIED),
@@ -374,8 +376,9 @@ def _space_from_proto(proto: object) -> Space:
         state=state,
         occupancy=occupancy,
         created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
-        controls_written_at=written_at(p, "controls"),
+        controls_written_at=header_updated_at(p) if c is not None else None,
         settings_written_at=written_at(p, "settings"),
-        controls_updated_at=controls_updated_at(p),
-        missing_blocks=missing_blocks(p, "settings", "controls", "state", "relationships"),
+        controls_updated_at=timestamp_or_none(getattr(c, "updated_ts", None)),
+        missing_blocks=missing_blocks(p, "settings", "state", "relationships")
+        | ({"controls"} if c is None else frozenset()),
     )

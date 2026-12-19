@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import itertools
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -13,7 +15,11 @@ from quilt_hp.models.enums import HVACMode
 from quilt_hp.models.space import Space, SpaceControls
 from quilt_hp.services.actions import build_temperatures
 from quilt_hp.services.hds import HomeDatastoreService
-from quilt_hp.services.space_controls import needs_presets, plan_space_controls
+from quilt_hp.services.space_controls import (
+    needs_presets,
+    plan_preset_setpoints,
+    plan_space_controls,
+)
 
 MODES = [m for m in HVACMode if m is not HVACMode.UNSPECIFIED]
 ON = [HVACMode.HEAT, HVACMode.COOL, HVACMode.AUTO]
@@ -131,7 +137,7 @@ def test_tui_changes_an_off_rooms_setpoints_from_the_defaults() -> None:
     assert (current_setpoint(on, "heat"), current_setpoint(on, "cool")) == (19.0, 25.0)
 
 
-@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), 0.0, -50.0, 70.0])
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf"), 0.1, -50.0, 70.0])
 @pytest.mark.parametrize("which", ["heat_setpoint_c", "cool_setpoint_c"])
 async def test_impossible_setpoints_are_refused(which: str, bad: float) -> None:
     controls = _controls(HVACMode.AUTO, 20.0, 24.0)
@@ -158,3 +164,69 @@ def test_auto_gap_cannot_push_cooling_out_of_range() -> None:
         ).heating_temperature_setpoint_c
         == 40.0
     )
+
+
+@pytest.mark.parametrize(
+    ("mode", "heat", "cool", "expected"),
+    [
+        (HVACMode.FAN, 0.0, 0.0, (16.0, 28.0)),
+        (HVACMode.COOL, 0.0, 24.0, (16.0, 24.0)),
+        (HVACMode.DRY, 0.0, 0.0, (0.0, 0.0)),
+    ],
+)
+def test_applying_a_preset_without_setpoints_keeps_the_rooms(
+    mode: HVACMode, heat: float, cool: float, expected: tuple[float, float]
+) -> None:
+    """The caller passes on the preset's 0, which is the server's "none"."""
+    room = _controls(HVACMode.HEAT, 16.0, 28.0)
+    planned = plan_space_controls(room, mode=mode, heat_setpoint_c=heat, cool_setpoint_c=cool)
+    assert (planned.hvac_mode, _pair(planned)) == (mode.value, expected)
+
+
+def _preset(mode: HVACMode, heat: float, cool: float) -> ComfortSetting:
+    preset = _active(heat, cool)
+    preset.hvac_mode = mode
+    return preset
+
+
+@pytest.mark.parametrize(
+    ("stored", "change", "expected"),
+    [
+        ((HVACMode.STANDBY, 8, 40), {"mode": HVACMode.HEAT}, (20, 26)),
+        ((HVACMode.STANDBY, 8, 40), {"mode": HVACMode.AUTO, "heat_setpoint_c": 21}, (21, 26)),
+        ((HVACMode.STANDBY, 8, 40), {"heat_setpoint_c": 21}, (21, 40)),  # still off
+        ((HVACMode.STANDBY, 8, 40), {}, (8, 40)),
+        ((HVACMode.HEAT, 8, 40), {}, (8, 40)),  # only renamed
+        ((HVACMode.DRY, 0, 0), {"mode": HVACMode.DRY}, (0, 0)),
+        ((HVACMode.DRY, 0, 0), {"mode": HVACMode.COOL}, (20, 26)),
+        ((HVACMode.HEAT, 21, 25), {"mode": HVACMode.DRY}, (21, 25)),
+        ((HVACMode.HEAT, 21, 25), {"mode": HVACMode.STANDBY}, (21, 25)),
+        ((HVACMode.AUTO, 20, 24), {"heat_setpoint_c": 30}, (30, 32.5)),
+        ((HVACMode.HEAT, 20, 24), {"heat_setpoint_c": 30}, (30, 24)),  # only Auto has the gap
+        ((HVACMode.HEAT, 8, 25), {"cool_setpoint_c": 24}, (8, 24)),  # 8 °C was chosen
+        ((HVACMode.UNSPECIFIED, 8, 40), {"heat_setpoint_c": 21}, (21, 40)),
+    ],
+)
+def test_preset_setpoints(
+    stored: tuple[HVACMode, float, float], change: dict[str, Any], expected: tuple[float, float]
+) -> None:
+    assert plan_preset_setpoints(_preset(*stored), **change) == expected
+
+
+def test_preset_auto_gap_cannot_push_cooling_out_of_range() -> None:
+    with pytest.raises(ValueError, match=r"at most 37\.5"):
+        plan_preset_setpoints(_preset(HVACMode.AUTO, 20, 24), heat_setpoint_c=39)
+
+
+async def test_update_comfort_setting_sends_the_planned_setpoints() -> None:
+    service = HomeDatastoreService(MagicMock())
+    update = AsyncMock(return_value=hds.ComfortSetting())
+    service._stub = MagicMock(UpdateComfortSetting=update)
+    off = _preset(HVACMode.STANDBY, 8, 40)
+    for change, expected in (
+        ({"hvac_mode": HVACMode.AUTO}, (20, 26)),
+        ({"name": "Off"}, (8, 40)),
+    ):
+        await service.update_comfort_setting(off, **change)  # type: ignore[arg-type]
+        sent = update.await_args.args[0].comfort_setting.attributes
+        assert _pair(sent) == expected

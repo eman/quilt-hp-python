@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import fields
-from typing import Any
+from dataclasses import fields, replace
+from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -26,6 +26,9 @@ from quilt_hp.models.system import (
 from quilt_hp.services.hds import HomeDatastoreService
 from tests.client_harness import connect
 
+if TYPE_CHECKING:
+    from google.protobuf.message import Message
+
 MODELS = {
     "space": (Space, hds.Space),
     "indoor_unit": (IndoorUnit, hds.IndoorUnit),
@@ -38,6 +41,27 @@ MODELS = {
 HEADER = hds.EntityMetadata(object_id="x", system_id="sys")
 
 
+def _fill(message: Message) -> None:
+    """Give every field, at every level, a value that isn't its default."""
+    for field in message.DESCRIPTOR.fields:
+        value = getattr(message, field.name)
+        if field.is_repeated:
+            continue
+        if field.message_type is not None:
+            if field.message_type.full_name == "google.protobuf.Timestamp":
+                value.seconds = 1_700_000_000
+            else:
+                _fill(value)
+        elif field.enum_type is not None:
+            setattr(message, field.name, field.enum_type.values[1].number)
+        elif isinstance(value, bool):
+            setattr(message, field.name, True)
+        elif isinstance(value, str):
+            setattr(message, field.name, f"a-{field.name}")
+        elif isinstance(value, (int, float)):
+            setattr(message, field.name, 3)
+
+
 @pytest.mark.parametrize("kind", MODELS)
 def test_every_tracked_block_is_named_when_absent_and_merged(kind: str) -> None:
     model, message = MODELS[kind]
@@ -48,6 +72,8 @@ def test_every_tracked_block_is_named_when_absent_and_merged(kind: str) -> None:
     for block in blocks:
         proto = message(header=HEADER)
         getattr(proto, block).SetInParent()
+        if block == "controls" and kind in ("space", "indoor_unit"):
+            _fill(proto.controls)  # an empty one counts as left out
         assert model.from_proto(proto).missing_blocks == set(blocks) - {block}
 
         # Merged with an update that has the block, it isn't missing any more, either way round.
@@ -56,6 +82,66 @@ def test_every_tracked_block_is_named_when_absent_and_merged(kind: str) -> None:
             setattr(snap, _SNAPSHOT_LISTS[kind], [model.from_proto(first)])
             merged = getattr(snap, f"apply_{kind}")(model.from_proto(second))
             assert merged.missing_blocks == set(blocks) - {block}
+
+
+@pytest.mark.parametrize("kind", MODELS)
+def test_an_update_with_nothing_but_an_id_changes_nothing(kind: str) -> None:
+    model, message = MODELS[kind]
+    proto = message()
+    _fill(proto)
+    full = model.from_proto(proto)
+    bare = model.from_proto(message(header=hds.EntityMetadata(object_id=full.id)))
+    # Every field the update could blank has a value to lose.
+    listed = {*_KEPT_IF_NONE[_SNAPSHOT_LISTS[kind]]}.union(
+        *_BLOCK_FIELDS[_SNAPSHOT_LISTS[kind]].values()
+    )
+    same = {name for name in listed if getattr(full, name) == getattr(bare, name)}
+    # Those set only from other objects in the snapshot, for a value not known here, or for an
+    # empty block.
+    assert {n for n in same if not n.startswith("unknown_")} <= {
+        "active_comfort_setting_type",
+        "model_sku",
+        "serial_number",
+        "firmware_version",
+        "manufactured_at",
+        "unit_serial_number",
+        "smart_module_serial_number",
+        "port_count",
+        "state_empty",
+    }
+    snap = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
+    setattr(snap, _SNAPSHOT_LISTS[kind], [full])
+    merged = getattr(snap, f"apply_{kind}")(bare)
+    assert merged == replace(full)
+    assert merged.missing_blocks == frozenset()
+
+
+@pytest.mark.parametrize("dated", [False, True])
+async def test_controls_with_nothing_but_a_date_count_as_left_out(dated: bool) -> None:
+    snap = _snapshot()
+    room, unit = hds.Space(header=HEADER), hds.IndoorUnit(header=HEADER)
+    for proto in (room, unit):
+        proto.header.updated_ts.seconds = 1_800_000_000
+        proto.controls.SetInParent()
+        if dated:
+            proto.controls.updated_ts.seconds = 1_800_000_000
+    blank = Space.from_proto(room)
+    assert "controls" in blank.missing_blocks
+    assert (blank.controls_written_at, blank.controls_updated_at) == (None, None)
+    merged_room = snap.apply_space(blank)
+    merged_unit = snap.apply_indoor_unit(IndoorUnit.from_proto(unit))
+    assert merged_room.controls == _snapshot().spaces[0].controls
+    assert merged_unit.controls == _snapshot().indoor_units[0].controls
+
+    # Writing either one straight from the stream fetches the real controls first.
+    client, _, stub = _client(
+        get_space=Space.from_proto(_room()), get_indoor_unit=IndoorUnit.from_proto(_unit())
+    )
+    await client.set_space(blank, heat_setpoint_c=20)
+    assert stub.UpdateSpace.await_args.args[0].space.controls.hvac_mode == hds.HVAC_MODE_HEAT
+    await client.set_indoor_unit(IndoorUnit.from_proto(unit), fan_speed=FanSpeed.LOW)
+    sent = stub.UpdateIndoorUnit.await_args.args[0].indoor_unit.controls
+    assert (sent.led_color_code, sent.led_color_brightness_percent) == (7, 0.5)
 
 
 def test_merge_tables_cover_the_same_models_and_real_fields() -> None:
@@ -113,7 +199,7 @@ def test_a_block_that_was_sent_is_taken_as_it_is() -> None:
     cleared = hds.IndoorUnit(
         header=HEADER, relationships=hds.IndoorUnitRelationships(space_id="den")
     )
-    cleared.controls.SetInParent()
+    cleared.controls.led_state = hds.LED_STATE_OFF
     merged = snap.apply_indoor_unit(IndoorUnit.from_proto(cleared))
     assert (merged.outdoor_unit_id, merged.controls.led_color_code) == (None, 0)
     assert merged.settings.name == "Head"  # not sent, so kept

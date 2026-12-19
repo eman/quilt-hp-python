@@ -91,6 +91,10 @@ def plan_space_controls(
         ValueError: if a setpoint is given for DRY mode, which has none, or is out of range,
             or if AUTO's gap would put the cooling setpoint out of range.
     """
+    # A preset stores 0 for a setpoint its mode doesn't have, and a caller applying the preset
+    # passes it on.
+    heat_setpoint_c = None if heat_setpoint_c == 0 else heat_setpoint_c
+    cool_setpoint_c = None if cool_setpoint_c == 0 else cool_setpoint_c
     check_setpoint("heat_setpoint_c", heat_setpoint_c)
     check_setpoint("cool_setpoint_c", cool_setpoint_c)
     new_mode = mode if mode is not None else controls.hvac_mode
@@ -126,8 +130,34 @@ def plan_space_controls(
     return planned
 
 
+def plan_preset_setpoints(
+    setting: ComfortSetting,
+    *,
+    mode: HVACMode | None = None,
+    heat_setpoint_c: float | None = None,
+    cool_setpoint_c: float | None = None,
+) -> tuple[float, float]:
+    """The heating and cooling setpoints to store in a preset for a change.
+
+    Raises:
+        ValueError: if a setpoint is out of range, or AUTO's gap would put cooling out of range.
+    """
+    check_setpoint("heat_setpoint_c", heat_setpoint_c)
+    check_setpoint("cool_setpoint_c", cool_setpoint_c)
+    heat, cool = setting.heating_setpoint_c, setting.cooling_setpoint_c
+    if mode is None and heat_setpoint_c is None and cool_setpoint_c is None:
+        return heat, cool  # e.g. only renamed
+    new_mode = mode if mode is not None else setting.hvac_mode
+    if new_mode in (HVACMode.DRY, HVACMode.UNSPECIFIED):  # no setpoints, or a mode not known here
+        return (
+            heat_setpoint_c if heat_setpoint_c is not None else heat,
+            cool_setpoint_c if cool_setpoint_c is not None else cool,
+        )
+    return _setpoints(setting, new_mode, heat_setpoint_c, cool_setpoint_c, None)
+
+
 def _setpoints(
-    controls: SpaceControls,
+    controls: SpaceControls | ComfortSetting,
     new_mode: HVACMode,
     heat_setpoint_c: float | None,
     cool_setpoint_c: float | None,

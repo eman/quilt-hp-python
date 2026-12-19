@@ -208,7 +208,7 @@ Context object passed to refresh hooks and the refresh callback. Fields:
 - `reason`: Why the refresh is happening (see below).
 - `source`: Module or location that triggered the refresh (for example, `"authenticate"`, `"transport"`, `"streaming"`).
 - `attempt`: Which attempt this is, starting at 1.
-- `rejected_token`: The IdToken the server rejected, if known. If it has been replaced since the call was sent, the client uses the new one instead of refreshing again. It is a secret: don't log it.
+- `rejected_token`: The IdToken the server rejected, if known. If it has been replaced since the call was sent, the client uses the new one instead of refreshing again, unless that has expired too. It is a secret: don't log it.
 
 ---
 
