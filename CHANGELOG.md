@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-19
+
+Setpoint placeholders are never sent as a room's or preset's target, changing a partial object no
+longer erases its other settings, and streams recover from more sign-in problems.
+
 ### Fixed
 - **Changing one setpoint of a room that is off no longer breaks turning it on.** A room in Standby
   stores 8 °C / 40 °C placeholders, which were replaced only while both were there. After setting
@@ -62,7 +67,8 @@
   (`missing_blocks`), instead of guessing from empty values. A block that was sent is taken as it
   is, so a value that was cleared is now cleared in the snapshot too, also for a Dial's Wi-Fi. A
   room's or indoor unit's `controls` with nothing but a date count as left out.
-- `QuiltSmartModule.controls_absent` is now a read-only property.
+- `QuiltSmartModule.controls_absent` is now a read-only property, and no longer an argument when
+  creating one: use `missing_blocks`.
 - `quilt set` no longer fetches the system again to find the room or unit it is about to change,
   except the unit when `--fan` is combined with another change.
 
