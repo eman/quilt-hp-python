@@ -87,7 +87,7 @@ The gRPC layer itself is `grpc.aio` (the asyncio-native API), which means true a
 
 Auth (`auth.py`) and transport (`transport.py`) are in separate modules even though the transport uses auth. This is because:
 
-- Auth is about identity: converting credentials into tokens and managing their lifecycle. It depends on AWS Cognito (via `boto3`).
+- Auth is about identity: converting credentials into tokens and managing their lifecycle. It depends on AWS Cognito, called over plain HTTPS.
 - Transport is about communication: creating the gRPC channel and injecting metadata. It depends on `grpcio`.
 
 Keeping them separate makes each testable independently. You can test the auth flow without a real gRPC channel, and you can test the interceptor with a mock token provider.

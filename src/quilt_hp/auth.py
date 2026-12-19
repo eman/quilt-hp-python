@@ -11,15 +11,10 @@ import inspect
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from functools import partial
-from typing import Protocol, cast
+from typing import cast
 
-import boto3
-import botocore.session
-from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError, ProfileNotFound
-
-from quilt_hp.const import COGNITO_CLIENT_ID, COGNITO_REGION
+from quilt_hp import _cognito
+from quilt_hp.const import COGNITO_CLIENT_ID
 from quilt_hp.exceptions import QuiltAuthError, QuiltConnectionError
 from quilt_hp.tokens import (
     CachedTokens,
@@ -37,11 +32,6 @@ type OtpCallback = Callable[[str], str | Awaitable[str]]
 type CognitoAuthResult = dict[str, str | int]
 
 logger = logging.getLogger(__name__)
-
-
-class _CognitoClient(Protocol):
-    def initiate_auth(self, **kwargs: object) -> dict[str, object]: ...
-    def respond_to_auth_challenge(self, **kwargs: object) -> dict[str, object]: ...
 
 
 async def _resolve_otp(callback: OtpCallback, email: str) -> str:
@@ -67,96 +57,19 @@ def _expires_in_s(result: CognitoAuthResult) -> int:
     return 3600
 
 
-def _make_cognito_client() -> _CognitoClient:
-    """Create a boto3 Cognito Identity Provider client.
-
-    Creates a botocore session with IMDS credential discovery disabled.
-    The EC2 instance metadata service (169.254.169.254) can hang on
-    non-EC2 hosts that accept the TCP connection but never respond,
-    blocking the thread for the full OS-level TCP timeout. Cognito
-    user-pool auth flows (CUSTOM_AUTH, REFRESH_TOKEN_AUTH) don't
-    require AWS IAM credentials, so skipping IMDS is safe here.
-
-    For the same reason an AWS profile that doesn't exist is ignored.
-    """
-    try:
-        try:
-            return _cognito_client(botocore.session.get_session())
-        except ProfileNotFound as exc:
-            logger.warning("Ignoring the AWS profile in the environment: %s", exc)
-            return _cognito_client(
-                botocore.session.Session(session_vars={"profile": (None, None, None, None)})
-            )
-    except BotoCoreError as exc:  # e.g. an AWS config file that can't be parsed
-        # Says nothing about the credentials, and the file may be fixed: worth a retry.
-        raise QuiltConnectionError(f"Could not set up the sign-in client: {exc}") from exc
-
-
-def _cognito_client(session: botocore.session.Session) -> _CognitoClient:
-    session.set_config_variable("metadata_service_num_attempts", 0)
-    return cast(
-        "_CognitoClient",
-        boto3.Session(botocore_session=session).client(
-            "cognito-idp",
-            region_name=COGNITO_REGION,
-            config=Config(connect_timeout=5, read_timeout=15),
-        ),
-    )
-
-
-def _unreachable(exc: BotoCoreError) -> QuiltConnectionError:
-    """A network fault reaching Cognito: the credentials may well still be good."""
-    return QuiltConnectionError(f"Could not reach the Quilt sign-in service: {exc}")
-
-
-# Cognito errors that say nothing about the credentials: the request may succeed if retried.
-_TRANSIENT_CODES = frozenset(
-    {
-        "TooManyRequestsException",
-        "ThrottlingException",
-        "LimitExceededException",
-        "InternalErrorException",
-        "ServiceUnavailable",
-        "RequestTimeout",
-        "RequestTimeoutException",
-    }
-)
-
-
-def _rejected(exc: ClientError, what: str) -> QuiltAuthError | QuiltConnectionError:
-    """Map a Cognito error: a rejection is QuiltAuthError, a busy or failing service is not."""
-    error = exc.response.get("Error", {})
-    code = error.get("Code", "")
-    status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
-    if code in _TRANSIENT_CODES or status == 429 or status >= 500:
-        return QuiltConnectionError(
-            f"The Quilt sign-in service is unavailable [{code}]: {error.get('Message', '')}"
-        )
-    return QuiltAuthError(f"{what} [{code}]: {error.get('Message', '')}")
-
-
 async def _do_otp_login(email: str, otp_callback: OtpCallback) -> CognitoAuthResult:
     """Full OTP flow. Returns Cognito AuthenticationResult dict."""
-    loop = asyncio.get_running_loop()
-    cognito = await loop.run_in_executor(None, _make_cognito_client)
-
     # Step 1: Initiate CUSTOM_AUTH
-    try:
-        resp = await loop.run_in_executor(
-            None,
-            partial(
-                cognito.initiate_auth,
-                AuthFlow="CUSTOM_AUTH",
-                AuthParameters={"USERNAME": email},
-                ClientId=COGNITO_CLIENT_ID,
-                ClientMetadata={},
-            ),
-        )
-    except ClientError as exc:
-        raise _rejected(exc, "Auth failed") from exc
-    except BotoCoreError as exc:
-        raise _unreachable(exc) from exc
-
+    resp = await _cognito.call(
+        "InitiateAuth",
+        {
+            "AuthFlow": "CUSTOM_AUTH",
+            "AuthParameters": {"USERNAME": email},
+            "ClientId": COGNITO_CLIENT_ID,
+            "ClientMetadata": {},
+        },
+        "Auth failed",
+    )
     if resp.get("ChallengeName") != "CUSTOM_CHALLENGE":
         raise QuiltAuthError(f"Unexpected challenge: {resp.get('ChallengeName')}")
 
@@ -168,23 +81,17 @@ async def _do_otp_login(email: str, otp_callback: OtpCallback) -> CognitoAuthRes
     otp = await _resolve_otp(otp_callback, email)
 
     # Step 3: Respond to challenge
-    try:
-        resp2 = await loop.run_in_executor(
-            None,
-            partial(
-                cognito.respond_to_auth_challenge,
-                ClientId=COGNITO_CLIENT_ID,
-                ChallengeName="CUSTOM_CHALLENGE",
-                Session=session,
-                ChallengeResponses={"USERNAME": email, "ANSWER": otp},
-                ClientMetadata={},
-            ),
-        )
-    except ClientError as exc:
-        raise _rejected(exc, "OTP challenge failed") from exc
-    except BotoCoreError as exc:
-        raise _unreachable(exc) from exc
-
+    resp2 = await _cognito.call(
+        "RespondToAuthChallenge",
+        {
+            "ClientId": COGNITO_CLIENT_ID,
+            "ChallengeName": "CUSTOM_CHALLENGE",
+            "Session": session,
+            "ChallengeResponses": {"USERNAME": email, "ANSWER": otp},
+            "ClientMetadata": {},
+        },
+        "OTP challenge failed",
+    )
     auth_result = resp2.get("AuthenticationResult")
     if not isinstance(auth_result, dict):
         raise QuiltAuthError("Authentication response missing AuthenticationResult.")
@@ -193,26 +100,19 @@ async def _do_otp_login(email: str, otp_callback: OtpCallback) -> CognitoAuthRes
 
 async def _do_refresh(refresh_token: str) -> CognitoAuthResult:
     """Use a refresh token to get a new IdToken."""
-    loop = asyncio.get_running_loop()
-    cognito = await loop.run_in_executor(None, _make_cognito_client)
-    try:
-        resp = await loop.run_in_executor(
-            None,
-            partial(
-                cognito.initiate_auth,
-                AuthFlow="REFRESH_TOKEN_AUTH",
-                AuthParameters={"REFRESH_TOKEN": refresh_token},
-                ClientId=COGNITO_CLIENT_ID,
-            ),
-        )
-        auth_result = resp.get("AuthenticationResult")
-        if not isinstance(auth_result, dict):
-            raise QuiltAuthError("Refresh response missing AuthenticationResult.")
-        return cast("CognitoAuthResult", auth_result)
-    except ClientError as exc:
-        raise _rejected(exc, "Token refresh failed") from exc
-    except BotoCoreError as exc:
-        raise _unreachable(exc) from exc
+    resp = await _cognito.call(
+        "InitiateAuth",
+        {
+            "AuthFlow": "REFRESH_TOKEN_AUTH",
+            "AuthParameters": {"REFRESH_TOKEN": refresh_token},
+            "ClientId": COGNITO_CLIENT_ID,
+        },
+        "Token refresh failed",
+    )
+    auth_result = resp.get("AuthenticationResult")
+    if not isinstance(auth_result, dict):
+        raise QuiltAuthError("Refresh response missing AuthenticationResult.")
+    return cast("CognitoAuthResult", auth_result)
 
 
 async def load_tokens(token_store: TokenStoreLike, email: str) -> CachedTokens | None:
@@ -286,7 +186,7 @@ async def authenticate(
             if refresh_hooks is not None:
                 await refresh_hooks.on_refresh_failure(context, exc)
             raise
-        except (QuiltAuthError, ClientError) as exc:
+        except QuiltAuthError as exc:
             if refresh_hooks is not None:
                 await refresh_hooks.on_refresh_failure(context, exc)
             action = (

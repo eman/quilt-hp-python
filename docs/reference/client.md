@@ -58,7 +58,7 @@ Raised when authentication fails. Causes: invalid or expired OTP, Cognito API er
 class QuiltConnectionError(QuiltError): ...
 ```
 
-Raised when the library cannot connect to the Quilt gRPC API, or cannot reach the Cognito sign-in service during login or token refresh, or finds it throttling or failing (the credentials may still be valid). Also raised when an AWS config file can't be parsed, so the sign-in client can't be set up.
+Raised when the library cannot connect to the Quilt gRPC API, or cannot reach the Cognito sign-in service during login or token refresh, or finds it throttling or failing (the credentials may still be valid).
 
 ### `QuiltNotFoundError`
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -215,28 +214,15 @@ async def test_stream_that_outlived_two_tokens_reconnects_at_once(
     assert await _run_stream(client, "third", max_reconnects=1) == ["first", "third"]
 
 
-async def test_stream_survives_a_briefly_unreadable_aws_config(
-    broken_aws: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_stream_survives_a_brief_sign_in_outage(monkeypatch: pytest.MonkeyPatch) -> None:
     store = MemoryTokenStore()
     await store.save(EMAIL, CachedTokens("first", "r", time.time() - 10))
     client = QuiltClient(EMAIL, token_store=store)
     client._token = "first"
-    make = auth._make_cognito_client
-    attempts = 0
-
-    def repaired_after_one_failure() -> Any:
-        nonlocal attempts
-        attempts += 1
-        if attempts == 1:
-            return make()  # raises
-        return MagicMock(
-            initiate_auth=lambda **_: {
-                "AuthenticationResult": {"IdToken": "second", "ExpiresIn": 3600}
-            }
-        )
-
-    monkeypatch.setattr(auth, "_make_cognito_client", repaired_after_one_failure)
+    refresh = AsyncMock(
+        side_effect=[QuiltConnectionError("down"), {"IdToken": "second", "ExpiresIn": 3600}]
+    )
+    monkeypatch.setattr(auth, "_do_refresh", refresh)
     assert await _run_stream(client, "second") == ["first", "first", "second"]
 
 
@@ -252,35 +238,6 @@ async def test_a_topic_subscribed_twice_is_gone_after_one_unsubscribe() -> None:
 
 
 # --- damaged settings ---
-
-
-@pytest.fixture
-def aws(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    config = tmp_path / "aws-config"
-    config.write_text("[default]\n")
-    monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
-    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "none"))
-    monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
-    return config
-
-
-def test_unknown_aws_profile_does_not_stop_signing_in(
-    aws: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("AWS_PROFILE", "no-such-profile")
-    client: Any = auth._make_cognito_client()
-    assert client.meta.region_name == auth.COGNITO_REGION
-
-
-@pytest.fixture
-def broken_aws(aws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("AWS_PROFILE", raising=False)
-    aws.write_text("not an ini file")
-
-
-def test_unreadable_aws_config_is_a_quilt_error(broken_aws: None) -> None:
-    with pytest.raises(QuiltConnectionError, match="Could not set up the sign-in client"):
-        auth._make_cognito_client()
 
 
 @pytest.mark.parametrize(
