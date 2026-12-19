@@ -93,10 +93,15 @@ def test_unusable_preset_setpoints_fall_back_to_the_defaults(stored: tuple[float
     assert _pair(planned) == (20.0, 26.0)
 
 
-def test_a_running_room_keeps_a_chosen_8_degrees() -> None:
-    controls = _controls(HVACMode.HEAT, 8.0, 25.0)
-    assert _pair(plan_space_controls(controls, cool_setpoint_c=24.0)) == (8.0, 24.0)
-    assert _pair(plan_space_controls(controls, mode=HVACMode.AUTO)) == (8.0, 25.0)
+@pytest.mark.parametrize("stored", [HVACMode.COOL, HVACMode.HEAT, HVACMode.AUTO])
+def test_a_running_room_left_with_8_degrees_gets_a_real_setpoint(stored: HVACMode) -> None:
+    controls = _controls(stored, 8.0, 25.0)
+    assert needs_presets(controls, None)
+    for change in ({"cool_setpoint_c": 25.0}, {"mode": HVACMode.HEAT}, {"mode": HVACMode.AUTO}):
+        planned = plan_space_controls(controls, active_preset=_active(), **change)  # type: ignore[arg-type]
+        assert _pair(planned) == (18.0, 25.0)
+    assert _pair(plan_space_controls(controls, mode=HVACMode.HEAT)) == (20.0, 25.0)
+    assert current_setpoint(controls, "heat") == 20.0
 
 
 def test_given_8_degrees_is_sent_when_turning_on() -> None:
@@ -203,7 +208,7 @@ def _preset(mode: HVACMode, heat: float, cool: float) -> ComfortSetting:
         ((HVACMode.HEAT, 21, 25), {"mode": HVACMode.STANDBY}, (21, 25)),
         ((HVACMode.AUTO, 20, 24), {"heat_setpoint_c": 30}, (30, 32.5)),
         ((HVACMode.HEAT, 20, 24), {"heat_setpoint_c": 30}, (30, 24)),  # only Auto has the gap
-        ((HVACMode.HEAT, 8, 25), {"cool_setpoint_c": 24}, (8, 24)),  # 8 °C was chosen
+        ((HVACMode.HEAT, 8, 25), {"cool_setpoint_c": 24}, (20, 24)),
         ((HVACMode.UNSPECIFIED, 8, 40), {"heat_setpoint_c": 21}, (21, 40)),
     ],
 )

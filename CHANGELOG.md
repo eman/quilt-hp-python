@@ -6,7 +6,8 @@
 - **Changing one setpoint of a room that is off no longer breaks turning it on.** A room in Standby
   stores 8 °C / 40 °C placeholders, which were replaced only while both were there. After setting
   just the heating setpoint, turning the room on in Cool targeted 40 °C (verified live); after
-  setting just the cooling one, Heat targeted 8 °C. Each setpoint is now checked separately.
+  setting just the cooling one, Heat targeted 8 °C. Each setpoint is now checked separately, also in
+  a room that is already on, so one left with 8 °C gets a real heating setpoint at its next change.
 - **Leaving Dry no longer targets 0 °C.** Dry has no setpoints and the server stores 0 for both, which
   was sent back when the room was switched to another mode, also by way of Off. The room now takes
   them from its Active preset, or 20 °C / 26 °C without one.
