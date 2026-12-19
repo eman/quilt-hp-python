@@ -36,7 +36,7 @@ A Space is a zone within a Quilt installation, typically a room. Spaces are hier
 
 **AUTO mode gap enforcement**: When mode is `AUTO`, the library enforces a minimum 2.5°C gap between heating and cooling setpoints: `cool = max(cool, heat + 2.5)`. This matches the Quilt mobile app behaviour.
 
-**Placeholder setpoints are never sent as targets**: `update_space()` checks each stored setpoint separately unless the room stays in `STANDBY`. 0 and a cooling setpoint of 40 °C are always placeholders. A heating setpoint of 8 °C is one while the room is off or its cooling setpoint is still 40 °C; otherwise it is kept as a user's choice. Placeholders not replaced by the caller come from the room's Active preset, or else 20 °C / 26 °C. The rules are in `services/space_controls.py`.
+**Placeholder setpoints are never sent as targets**: `update_space()` checks each stored setpoint separately unless the room stays in `STANDBY`. 0, a heating setpoint of 8 °C and a cooling setpoint of 40 °C are always placeholders, also in a room that is on: Quilt doesn't let a user choose them. Placeholders not replaced by the caller come from the room's Active preset, or else 20 °C / 26 °C. The rules are in `services/space_controls.py`.
 
 **Temperature setpoint routing**: The wire `temperature_setpoint_c` field is the "mode-relevant" setpoint. It is the heating setpoint when mode is HEAT and the cooling setpoint otherwise. Both `heating_temperature_setpoint_c` and `cooling_temperature_setpoint_c` are always sent, except in DRY, which has no setpoints.
 

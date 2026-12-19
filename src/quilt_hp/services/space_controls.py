@@ -42,21 +42,14 @@ def check_setpoint(name: str, value_c: float | None) -> None:
 
 
 def real_heating_setpoint(source: SpaceControls | ComfortSetting) -> float | None:
-    """The stored heating setpoint, or None when it is a placeholder.
+    """The stored heating setpoint, or None when it is a placeholder (0 or 8 °C).
 
     0 is what the server stores after Dry, which has no setpoints. 8 °C is the Standby
-    placeholder, but also a temperature a user can choose, so it only counts as a placeholder
-    while the room is off or still has the cooling placeholder beside it.
+    placeholder, also in a room that is on: Quilt doesn't let a user choose it, but a room can
+    have kept it when it was turned on.
     """
     heat = source.heating_setpoint_c
-    if heat <= 0:
-        return None
-    if heat == STANDBY_HEAT_SENTINEL_C and (
-        source.hvac_mode == HVACMode.STANDBY
-        or source.cooling_setpoint_c == STANDBY_COOL_SENTINEL_C
-    ):
-        return None
-    return heat
+    return None if heat <= 0 or heat == STANDBY_HEAT_SENTINEL_C else heat
 
 
 def real_cooling_setpoint(source: SpaceControls | ComfortSetting) -> float | None:
