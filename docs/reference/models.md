@@ -210,20 +210,20 @@ A refetch can overlap a stream update and return an older version than the strea
 hold:
 
 - Device reports (state, presence, occupancy, …) are each compared by their own `updated_at`.
-- Controls, settings, presets and other configuration come from the fetch, except a part that an
-  `apply_*()` call changed after the fetch began. The later date then decides.
-- Schedule days and weeks come from the fetch, unless an `apply_*()` call changed them after it
-  began.
+- Controls and settings of rooms and devices come from the fetch, except a part that an `apply_*()`
+  call changed after the fetch began. The later date then decides.
+- Presets, schedule days and weeks, locations and software updates always come from the fetch. A
+  change to one that arrives during a fetch can be missing until its next update or fetch.
 
 If updates arrive between `get_snapshot()` returning and you replacing your current snapshot, call
 `fresh.keep_newer_reports(current)` just before the swap; it follows the same rules.
 
-The `apply_*()` methods compare each part by its own date too: `controls_updated_at`,
-`settings_updated_at`, `attributes_updated_at` (presets, locations, software updates) or the
-report's `updated_at`. An update wins if its date is equal or later, or if either has none. A
-date never counts as later than when the client first received it, so a fast clock can't outrank
-later changes or reports. A schedule day or week is replaced by whichever update arrives last: its
-dates can't tell a deleted event from an older copy. The server's own dates (`controls_written_at`, `settings_written_at`, `updated_at`
+For rooms, devices and sensors, the `apply_*()` methods compare each part by its own date too:
+`controls_updated_at`, `settings_updated_at` or the report's `updated_at`. An update wins if its date
+is equal or later, or if either has none. A date never counts as later than when the client first
+received it, so a fast clock can't outrank later changes or reports. Presets, schedule days and
+weeks, locations and software updates are replaced by whichever update arrives last, whatever its
+date. The server's own dates (`controls_written_at`, `settings_written_at`, `updated_at`
 on presets, schedules, locations and software updates) are for information only: an automatic
 change, such as a room returning from Away, can bring back an old one.
 

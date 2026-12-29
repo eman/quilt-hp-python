@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -100,9 +100,10 @@ _SENSOR_REPORT_FIELDS = (
     "sequence_number",
 )
 
-# For each entity list, the parts that are dated separately: (path to the date, fields it dates,
-# or none for every field).
+# For each entity list, the parts that are dated separately: (path to the date, fields it dates).
 # A fetch or a late stream update can return an older version of any one of them.
+# Lists not named here (presets, schedules, locations, software updates) hold objects that are sent
+# whole. They aren't compared: the last to arrive wins, and a fetch replaces them.
 _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "spaces": (
         ("state.updated_at", ("state",)),
@@ -174,18 +175,7 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     ),
     "remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
     "controller_remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
-    "locations": (
-        ("attributes_updated_at", ("attributes_updated_at", "name", "timezone")),
-        ("controls_updated_at", ("controls_updated_at", "schedule_paused")),
-    ),
-    # These are replaced whole.
-    "comfort_settings": (("attributes_updated_at", ()),),
-    "software_update_infos": (("attributes_updated_at", ()),),
 }
-
-# Sent whole, with a date on each event or day only. Deleting the latest one takes its date along,
-# so dates can't tell that from an older copy: the last to arrive wins.
-_LAST_TO_ARRIVE = ("schedule_days", "schedule_weeks")
 
 
 # The fields each block holds, for the blocks whose absence only ``missing_blocks`` shows. (The
@@ -301,7 +291,6 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
 _CONFIG_BLOCKS = {
     "controls_updated_at": "controls",
     "settings_updated_at": "settings",
-    "attributes_updated_at": "attributes",
 }
 
 # Dates that lay in the future when we first got them, and when that was, by path.
@@ -358,8 +347,7 @@ def _newer_parts(
         before = _believable_date(previous, path, previous_received)
         now = _believable_date(current, path, received)
         if _is_newer(before, now):
-            every = (f.name for f in fields(cast("Any", previous)) if f.init)
-            kept.update({name: getattr(previous, name) for name in names or every})
+            kept.update({name: getattr(previous, name) for name in names})
     return kept
 
 
@@ -450,8 +438,7 @@ class SystemSnapshot:
     # ``time.monotonic()`` when the fetch began; None if this didn't come from the client.
     _fetch_started: float | None = field(default=None, init=False, repr=False, compare=False)
     # When each part of the configuration was last known to be current, if later than the fetch:
-    # (list, object ID, path in ``_DATED_PARTS``) -> ``time.monotonic()``. The path is empty for
-    # ``_LAST_TO_ARRIVE``.
+    # (list, object ID, path in ``_DATED_PARTS``) -> ``time.monotonic()``.
     _changed: dict[tuple[str, str, str], float] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -593,12 +580,12 @@ class SystemSnapshot:
         it count.
 
         Each device report (state, presence, occupancy, …) is compared by its own timestamp.
-        Configuration (controls, settings, presets, …) is taken from the fetch, unless
-        ``previous`` got it after this fetch began, from an update or a later fetch. The later
+        Controls and settings of rooms and devices are taken from the fetch, unless
+        ``previous`` got them after this fetch began, from an update or a later fetch. The later
         date then decides. The same goes for a snapshot that didn't come from
         ``QuiltClient.get_snapshot()``, since it is not known when it was fetched.
-        Schedule days and weeks have no usable date: they are taken from the fetch, unless
-        ``previous`` is known to have got them after it began.
+        Presets, schedules, locations and software updates always come from this snapshot, even
+        if an update changed them during the fetch.
 
         The set of devices always comes from this snapshot, as does a device it reports with no
         state (offline).
@@ -632,14 +619,6 @@ class SystemSnapshot:
                 if newer:
                     entities[i] = replace(entity, **newer)
                 self._note_state_receipt(kind, entities[i])
-        for kind in _LAST_TO_ARRIVE:
-            old = {entity.id: entity for entity in getattr(previous, kind)}
-            entities = getattr(self, kind)
-            for i, entity in enumerate(entities):
-                if entity.id in old and self._arrived_later(previous, (kind, entity.id, "")):
-                    entities[i] = old[entity.id]
-        if self.locations:
-            self.timezone = self.locations[0].timezone
         for space in self.spaces:
             self.enrich_space(space)
 
@@ -648,21 +627,18 @@ class SystemSnapshot:
 
         We then have it as of that moment too, whichever version is kept.
         """
-        unknown = self._fetch_started is None or previous._known_at(key) is None
-        return unknown or self._arrived_later(previous, key)
+        at = previous._known_at(key)
+        if self._fetch_started is None or at is None:
+            return True
+        if at < self._fetch_started:
+            return False
+        self._changed[key] = max(at, self._changed.get(key, at))
+        return True
 
     def _known_at(self, key: tuple[str, str, str]) -> float | None:
         """When we last got this part of the configuration, or None if that isn't known."""
         known = (self._changed.get(key), self._fetch_started)
         return max((t for t in known if t is not None), default=None)
-
-    def _arrived_later(self, previous: SystemSnapshot, key: tuple[str, str, str]) -> bool:
-        """True if ``previous`` is known to have got this part after our fetch began."""
-        at = previous._known_at(key)
-        if at is None or self._fetch_started is None or at < self._fetch_started:
-            return False
-        self._changed[key] = max(at, self._changed.get(key, at))
-        return True
 
     def _mark_fetched(self, started: float) -> None:
         """Note that the client fetched this snapshot, beginning at ``started``."""
@@ -711,8 +687,6 @@ class SystemSnapshot:
     def _note_changes(self, attr: str, update: object, kept: dict[str, Any]) -> None:
         """Record when the configuration in ``update`` arrived, except what was ``kept`` instead."""
         entity = cast("Any", update)
-        if attr in _LAST_TO_ARRIVE:
-            self._changed[attr, entity.id, ""] = time.monotonic()
         missing: frozenset[str] = getattr(entity, "missing_blocks", frozenset())
         for path, _ in _DATED_PARTS.get(attr, ()):
             block = _CONFIG_BLOCKS.get(path)
@@ -723,8 +697,8 @@ class SystemSnapshot:
         """Merge (or add) an update; returns the object as the snapshot now has it.
 
         Devices, sensors and rooms are merged: blocks the update leaves out, or has an older
-        version of, keep their value. Other objects are sent whole, so they are replaced,
-        unless the update is an older copy (which can't be told for schedules).
+        version of, keep their value. Other objects are sent whole and replaced, whatever their
+        date: the last to arrive wins.
         """
         entity_id = cast("Any", entity).id
         if self._is_removed(kind, entity_id):
@@ -749,10 +723,6 @@ class SystemSnapshot:
             self._note_changes(attr, entity, newer)
             if attr in _BLOCK_FIELDS:
                 entity = _merged(attr, existing, entity, newer)
-            elif len(newer) == sum(f.init for f in fields(cast("Any", existing))):
-                return existing
-            elif newer:
-                entity = replace(cast("Any", entity), **newer)
             self._note_state_receipt(attr, entity)
             items[i] = entity
             return entity

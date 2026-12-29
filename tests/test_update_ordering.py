@@ -19,7 +19,7 @@ from quilt_hp.models.qsm import QuiltSmartModule
 from quilt_hp.models.schedule import ScheduleDay
 from quilt_hp.models.software_update import SoftwareUpdateInfo
 from quilt_hp.models.space import Space
-from quilt_hp.models.system import Location, SystemSnapshot
+from quilt_hp.models.system import SystemSnapshot
 from quilt_hp.services.hds import _now_ts
 from tests.client_harness import connect
 
@@ -149,9 +149,19 @@ CONFIG: dict[str, Callable[[SystemSnapshot], Any]] = {
     "update name": lambda s: s.software_update_infos[0].target_version[-1],
     "module led": lambda s: s.quilt_smart_modules[0].led_color_code,
 }
-# Schedules have no usable date: the last to arrive wins.
-SCHEDULES = {name: CONFIG[name] for name in ("day name", "week name")}
-DATED = {name: get for name, get in CONFIG.items() if name not in SCHEDULES}
+# Objects that are sent whole: the last to arrive wins, and a fetch replaces them.
+WHOLE = {
+    name: CONFIG[name]
+    for name in (
+        "preset name",
+        "day name",
+        "week name",
+        "timezone name",
+        "home name",
+        "update name",
+    )
+}
+DATED = {name: get for name, get in CONFIG.items() if name not in WHOLE}
 REPORTS: dict[str, Callable[[SystemSnapshot], Any]] = {
     "room temp": lambda s: s.spaces[0].state.ambient_temperature_c,
     "occupancy": lambda s: s.spaces[0].occupancy_state,
@@ -221,7 +231,8 @@ async def test_updates_during_a_fetch_are_kept() -> None:
     fresh = await _refetch(
         current, _snapshot(1, T0, T0), during=lambda: _apply_all(current, update)
     )
-    assert _values(fresh, CONFIG | REPORTS) == {2}
+    assert _values(fresh, DATED | REPORTS) == {2}
+    assert _values(fresh, WHOLE) == {1}
 
 
 async def test_update_during_a_fetch_loses_to_a_later_fetched_version() -> None:
@@ -229,8 +240,7 @@ async def test_update_during_a_fetch_loses_to_a_later_fetched_version() -> None:
     update = _snapshot(2, LATER, LATER)
     reply = _snapshot(1, LATER + timedelta(seconds=5), LATER + timedelta(seconds=5))
     fresh = await _refetch(current, reply, during=lambda: _apply_all(current, update))
-    assert _values(fresh, DATED | REPORTS) == {1}
-    assert _values(fresh, SCHEDULES) == {2}  # a later change will also be streamed
+    assert _values(fresh, CONFIG | REPORTS) == {1}
 
 
 async def test_fetch_replaces_configuration_from_before_it_began() -> None:
@@ -280,7 +290,7 @@ async def test_an_earlier_fetch_that_ends_last_does_not_undo_a_later_one() -> No
     service.get_system.return_value = _snapshot(2, LATER, LATER)
     second = await client.get_snapshot()
     release.set()
-    assert _values(await first, CONFIG | REPORTS) == {2}
+    assert _values(await first, DATED | REPORTS) == {2}
     assert _values(second, CONFIG | REPORTS) == {2}
 
 
@@ -294,14 +304,14 @@ async def test_changes_kept_by_one_fetch_are_kept_by_an_overlapping_one() -> Non
     _apply_all(held, _snapshot(2, LATER, LATER))
     first.keep_newer_reports(held)
     second.keep_newer_reports(first)
-    assert _values(second, CONFIG | REPORTS) == {2}
+    assert _values(second, DATED | REPORTS) == {2}
 
 
 def test_snapshots_from_elsewhere_are_compared_by_date() -> None:
     fresh = _snapshot(1, T0, T0)
     fresh.keep_newer_reports(_snapshot(2, LATER, LATER))
     assert _values(fresh, DATED | REPORTS) == {2}
-    assert _values(fresh, SCHEDULES) == {1}
+    assert _values(fresh, WHOLE) == {1}
 
 
 async def test_newer_refetch_wins() -> None:
@@ -313,7 +323,7 @@ def test_late_stream_update_is_ignored() -> None:
     current = _snapshot(2, LATER, LATER)
     _apply_all(current, _snapshot(1, T0, T0))
     assert _values(current, DATED | REPORTS) == {2}
-    assert _values(current, SCHEDULES) == {1}
+    assert _values(current, WHOLE) == {1}
 
 
 async def test_a_fast_client_clock_cannot_pin_a_setpoint() -> None:
@@ -386,7 +396,7 @@ async def test_header_date_does_not_order_a_fetch_overlapping_an_update(
     current, away = _own_dates(1, T0, T0), _own_dates(1, T0, T0)
     newer = _own_dates(2, header_at, T0 + timedelta(hours=6))
     fresh = await _refetch(current, away, during=lambda: _apply_all(current, newer))
-    assert _values(fresh, CONFIG) == {2}
+    assert _values(fresh, DATED) == {2}
 
 
 def test_equally_dated_update_wins() -> None:
@@ -509,22 +519,6 @@ async def test_a_wrong_date_is_remembered_across_fetches() -> None:
         assert _values(fresh, CONFIG) == {2}
 
 
-def test_location_parts_are_ordered_separately() -> None:
-    def location(name: str, paused: int, named_at: datetime, paused_at: datetime) -> Location:
-        p = hds.Location(header=hds.EntityMetadata(object_id="x"))
-        p.attributes.name = name
-        p.attributes.updated_ts.FromDatetime(named_at)
-        p.controls.schedule_execution = paused  # type: ignore[assignment]
-        p.controls.updated_ts.FromDatetime(paused_at)
-        return Location.from_proto(p)
-
-    snapshot = _snapshot(1, T0 - timedelta(days=1), T0)
-    snapshot.apply_location(location("New", hds.SCHEDULE_EXECUTION_RUNNING, LATER, T0))
-    merged = snapshot.apply_location(location("Old", hds.SCHEDULE_EXECUTION_PAUSED, T0, LATER))
-    assert (merged.name, merged.schedule_paused) == ("New", True)
-    assert snapshot.locations == [merged]
-
-
 def test_a_finished_software_update_clears_the_pending_one() -> None:
     """The idle record is empty and undated, under the header date it was created with."""
     snapshot = _snapshot(1, T0, T0)
@@ -548,17 +542,6 @@ def test_deleting_the_latest_schedule_event_is_applied() -> None:
     snapshot.apply_schedule_day(ScheduleDay.from_proto(both))
     snapshot.apply_schedule_day(ScheduleDay.from_proto(_schedule_day("Day", (60, T0))))
     assert [e.start_s for e in snapshot.schedule_days[0].events] == [60]
-
-
-async def test_schedule_event_deleted_during_a_fetch_stays_deleted() -> None:
-    p = _system(1, T0, T0)
-    p.schedule_days[0].CopyFrom(_schedule_day("Day", (60, T0), (120, LATER)))
-    current = SystemSnapshot.from_proto(p)
-    fewer = ScheduleDay.from_proto(_schedule_day("Day", (60, T0)))
-    fresh = await _refetch(
-        current, SystemSnapshot.from_proto(p), during=lambda: current.apply_schedule_day(fewer)
-    )
-    assert [e.start_s for e in fresh.schedule_days[0].events] == [60]
 
 
 def test_undated_schedule_rename_is_applied() -> None:
@@ -608,20 +591,29 @@ def test_a_write_beats_a_change_made_earlier_in_the_same_second() -> None:
     assert merged.controls.heating_setpoint_c == 2
 
 
-async def test_kept_preset_type_decides_whether_a_room_is_away() -> None:
+async def test_fetched_preset_type_decides_whether_a_room_is_away() -> None:
+    """Also if the room's controls are kept from an update that arrived during the fetch."""
+
     def system(kind: ComfortSettingType, at: datetime) -> SystemSnapshot:
-        p = _system(1, T0, T0)
+        p = _system(1, at, T0)
         p.spaces[0].controls.comfort_setting_id_string = "x"
         p.comfort_settings[0].attributes.type = kind  # type: ignore[assignment]
-        p.comfort_settings[0].attributes.updated_ts.FromDatetime(at)
         return SystemSnapshot.from_proto(p)
 
     current = system(ComfortSettingType.ACTIVE, T0)
-    away = system(ComfortSettingType.AWAY, LATER).comfort_settings[0]
+    room = system(ComfortSettingType.ACTIVE, LATER).spaces[0]
     fresh = await _refetch(
-        current,
-        system(ComfortSettingType.ACTIVE, T0),
-        during=lambda: current.apply_comfort_setting(away),
+        current, system(ComfortSettingType.AWAY, T0), during=lambda: current.apply_space(room)
     )
-    assert fresh.comfort_settings[0].type is ComfortSettingType.AWAY
+    assert fresh.spaces[0].controls_updated_at == LATER  # kept
     assert fresh.spaces[0].is_away
+
+
+def test_a_late_update_replaces_a_whole_object() -> None:
+    """Even one with a date of its own, and all of it."""
+    current = _snapshot(2, LATER, LATER)
+    late = _snapshot(1, T0, T0)
+    _apply_all(current, late)
+    assert current.comfort_settings == late.comfort_settings
+    assert current.locations == late.locations
+    assert current.software_update_infos == late.software_update_infos

@@ -14,15 +14,18 @@
   one could lose to another change made just before it.
 
 ### Changed
-- Stream updates to configuration are ordered by the date of the changed part itself, not the
-  header's. New fields hold these dates: `settings_updated_at` on rooms, indoor units and Dials,
-  `attributes_updated_at` on presets, locations and software updates, and `controls_updated_at` on
-  locations. Schedule days and weeks have no such date, so the update that arrives last wins.
+- Stream updates to the controls and settings of rooms and devices are ordered by the date of the
+  changed part itself, not the header's.
+- Presets, schedule days and weeks, locations and software updates are no longer compared by date.
+  The update that arrives last wins, and a fetch replaces them.
+- New fields say when a part was last changed: `settings_updated_at` on rooms, indoor units and
+  Dials, `attributes_updated_at` on presets, locations and software updates, and
+  `controls_updated_at` on locations.
 - A date from a fast clock is never taken to be later than when it was received, also once it has
   passed.
-- `get_snapshot()` and `keep_newer_reports()` take controls, settings, presets, schedules and other
-  configuration from the fetch, except what an update changed after the fetch began. A copy with a
-  wrong date is thus corrected by the next fetch. Device reports are compared by date as before.
+- `get_snapshot()` and `keep_newer_reports()` take the controls and settings of rooms and
+  devices from the fetch, except what an update changed after the fetch began. A copy with a wrong
+  date is thus corrected by the next fetch. Device reports are compared by date as before.
 
 ## [0.7.6] - 2026-12-19
 
