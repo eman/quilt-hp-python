@@ -37,6 +37,7 @@ def _preset(
     cs.attributes.hvac_mode = hds.HVAC_MODE_HEAT
     cs.attributes.heating_temperature_setpoint_c = heat
     cs.attributes.cooling_temperature_setpoint_c = 24.0
+    cs.attributes.updated_ts.FromSeconds(at)
     return cs
 
 

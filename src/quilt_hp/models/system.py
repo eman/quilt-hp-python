@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field, fields, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from quilt_hp.models._helpers import _id_variants, header_updated_at
@@ -106,7 +107,7 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("state.updated_at", ("state",)),
         ("occupancy.updated_at", ("occupancy",)),
         (
-            "controls_written_at",
+            "controls_updated_at",
             (
                 "controls_written_at",
                 "controls_updated_at",
@@ -115,7 +116,7 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ),
         ),
         (
-            "settings_written_at",
+            "settings_updated_at",
             ("settings_written_at", "settings_updated_at", "settings", "name"),
         ),
     ),
@@ -135,8 +136,8 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "test_state",
             )
         ),
-        ("controls_written_at", ("controls_written_at", "controls_updated_at", "controls")),
-        ("settings_written_at", ("settings_written_at", "settings_updated_at", "settings")),
+        ("controls_updated_at", ("controls_written_at", "controls_updated_at", "controls")),
+        ("settings_updated_at", ("settings_written_at", "settings_updated_at", "settings")),
     ),
     "outdoor_units": (
         ("state_updated_at", ("state_updated_at", "hvac_state", "unknown_hvac_state")),
@@ -149,7 +150,7 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("p2p_wifi.updated_at", ("p2p_wifi",)),
         ("local_comms_updated_at", _LOCAL_COMMS_FIELDS),
         (
-            "controls_written_at",
+            "controls_updated_at",
             (
                 "controls_written_at",
                 "controls_updated_at",
@@ -158,7 +159,7 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ),
         ),
         (
-            "settings_written_at",
+            "settings_updated_at",
             ("settings_written_at", "settings_updated_at", "name", "description"),
         ),
     ),
@@ -168,15 +169,15 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("ap_wifi.updated_at", ("ap_wifi",)),
         ("p2p_wifi.updated_at", ("p2p_wifi",)),
         ("local_comms_updated_at", _LOCAL_COMMS_FIELDS),
-        ("controls_written_at", ("controls_written_at", "controls_updated_at", "led_color_code")),
+        ("controls_updated_at", ("controls_written_at", "controls_updated_at", "led_color_code")),
     ),
     "remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
     "controller_remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
-    # These are replaced whole.
+    # These are replaced whole. Only presets have their own date; the rest go by their header's.
+    "comfort_settings": (("attributes_updated_at", ()),),
     **{
         kind: (("updated_at", ()),)
         for kind in (
-            "comfort_settings",
             "schedule_weeks",
             "schedule_days",
             "software_update_infos",
@@ -293,20 +294,17 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
 }
 
 
-# How far ahead of the local clock a change may be dated and still be believed.
-_CLOCK_TOLERANCE = timedelta(seconds=10)
-
-# A block dated this much later than its header was not written along with it. A smaller gap
-# can be the wrong clock (or time zone) of whoever changed it.
-_HEADER_GAP = timedelta(days=1)
-
-# The date a block carries itself, for each path in ``_DATED_PARTS`` that is a header date.
-# (Only presets have ``attributes_updated_at``; for others ``updated_at`` stands alone.)
-_OWN_DATES = {
-    "controls_written_at": "controls_updated_at",
-    "settings_written_at": "settings_updated_at",
-    "updated_at": "attributes_updated_at",
+# The configuration among ``_DATED_PARTS``, and the block that holds it. Everything else is a
+# device report. The header's date doesn't count: an automatic change, such as a room returning
+# from Away, can bring back one from long before.
+_CONFIG_BLOCKS = {
+    "controls_updated_at": "controls",
+    "settings_updated_at": "settings",
+    "attributes_updated_at": "attributes",
 }
+_CONFIG_KINDS = frozenset(
+    {"comfort_settings", "schedule_weeks", "schedule_days", "software_update_infos", "locations"}
+)
 
 
 def _date(entity: object, path: str) -> datetime | None:
@@ -321,65 +319,33 @@ def _is_newer(previous: datetime | None, current: datetime | None) -> bool:
     return previous is not None and current is not None and previous > current
 
 
-def _believable(changed: datetime | None) -> bool:
-    """False for a date in the future: the clock that set it is wrong."""
-    return changed is not None and changed <= datetime.now(UTC) + _CLOCK_TOLERANCE
+def _is_config(kind: str, path: str) -> bool:
+    return path in _CONFIG_BLOCKS or kind in _CONFIG_KINDS
 
 
-def _stored_at(written: datetime | None, changed: datetime | None) -> datetime | None:
-    """When a block was stored: its header's date, unless that isn't about this block.
-
-    An automatic change, such as a room returning from Away, can bring back a header date from
-    long before. The block's own date is then the only one that says when it changed.
-    """
-    if (
-        written is not None
-        and changed is not None
-        and changed - written > _HEADER_GAP
-        and _believable(changed)
-    ):
-        return changed
-    return written
-
-
-def _is_newer_part(path: str, previous: object, current: object) -> bool:
+def _is_newer_part(kind: str, path: str, previous: object, current: object) -> bool:
     """True if ``previous`` has the later version of the part dated by ``path``.
 
-    A header date decides when it differs, unless it isn't about its block (see ``_stored_at``)
-    and the blocks' own dates don't confirm the order. Automatic changes may not
-    advance the header date, so for equal ones the block's own date decides, unless it lies in
-    the future: it would then outrank every later change.
+    Configuration is dated by whoever changed it. A date in the future counts as now, so a fast
+    clock can't outrank a change that arrives later.
     """
     before, now = _date(previous, path), _date(current, path)
-    own = _OWN_DATES.get(path)
-    if own is None:
-        return _is_newer(before, now)
-    changed_before, changed_now = _date(previous, own), _date(current, own)
-    if before != now:
-        newer = _is_newer(before, now)
-        own_dates_agree = (
-            _is_newer(changed_before, changed_now)
-            if newer
-            else _is_newer(changed_now, changed_before)
-        )
-        if own_dates_agree:
-            return newer
-        return _is_newer(_stored_at(before, changed_before), _stored_at(now, changed_now))
-    return (
-        before is not None
-        and _is_newer(changed_before, changed_now)
-        and _believable(changed_before)
-    )
+    if before is not None and now is not None and _is_config(kind, path):
+        clock = datetime.now(UTC)
+        before, now = min(before, clock), min(now, clock)
+    return _is_newer(before, now)
 
 
-def _newer_parts(kind: str, previous: object, current: object) -> dict[str, Any]:
-    """The parts of ``previous`` with a later date than in ``current``.
+def _newer_parts(
+    kind: str, previous: object, current: object, skip: frozenset[str] = frozenset()
+) -> dict[str, Any]:
+    """The parts of ``previous`` with a later date than in ``current``, but not those in ``skip``.
 
     A part without a date on either side is never kept: an absent state means offline.
     """
     kept: dict[str, Any] = {}
     for path, names in _DATED_PARTS[kind]:
-        if _is_newer_part(path, previous, current):
+        if path not in skip and _is_newer_part(kind, path, previous, current):
             every = (f.name for f in fields(cast("Any", previous)) if f.init)
             kept.update({name: getattr(previous, name) for name in names or every})
     return kept
@@ -456,13 +422,20 @@ class SystemSnapshot:
     locations: list[Location]
     timezone: str | None
     version: int | None = None
-    _removed: set[tuple[str, str]] = field(
-        default_factory=set, init=False, repr=False, compare=False
-    )
     """``HomeDatastoreSystem.metadata.version``: epoch nanoseconds of the last write to controls,
     settings or configuration (including automatic writes such as auto-away switching a comfort
     setting). Telemetry does not advance it. See ``QuiltClient.get_system_version()``.
     """
+    _removed: set[tuple[str, str]] = field(
+        default_factory=set, init=False, repr=False, compare=False
+    )
+    # ``time.monotonic()`` when the fetch began; None if this didn't come from the client.
+    _fetch_started: float | None = field(default=None, init=False, repr=False, compare=False)
+    # When each part of the configuration was last known to be current, if later than the fetch:
+    # (list, object ID, path in ``_DATED_PARTS``) -> ``time.monotonic()``.
+    _changed: dict[tuple[str, str, str], float] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     @property
     def version_at(self) -> datetime | None:
@@ -593,26 +566,66 @@ class SystemSnapshot:
             current = fresh
 
         Pass the snapshot that is current *after* the fetch, so updates that arrived during
-        it count. Each device report (state, presence, occupancy, …) is compared by its own
-        timestamp. Controls and settings are compared by ``controls_written_at`` and
-        ``settings_written_at``, and presets by ``updated_at``, which the server sets. They go
-        by their own date (``controls_updated_at``, ``settings_updated_at``,
-        ``attributes_updated_at``) if the server's dates are equal, or if the two orders differ
-        and their own is over a day later than the server's. The set of devices always comes
-        from this snapshot, as does a device it reports with no state (offline).
+        it count.
+
+        Each device report (state, presence, occupancy, …) is compared by its own timestamp.
+        Configuration (controls, settings, presets, schedules, …) is taken from the fetch, unless
+        ``previous`` got it after this fetch began, from an update or a later fetch. The later
+        date then decides. The same goes for a snapshot that didn't come from
+        ``QuiltClient.get_snapshot()``, since it is not known when it was fetched.
+
+        The set of devices always comes from this snapshot, as does a device it reports with no
+        state (offline).
         """
         if previous is self:
             return
-        for kind in _DATED_PARTS:
+        for kind, parts in _DATED_PARTS.items():
+            config = [path for path, _ in parts if _is_config(kind, path)]
             old = {entity.id: entity for entity in getattr(previous, kind)}
             entities = getattr(self, kind)
             for i, entity in enumerate(entities):
-                if entity.id in old and (newer := _newer_parts(kind, old[entity.id], entity)):
+                if entity.id not in old:
+                    continue
+                skip = frozenset(
+                    path
+                    for path in config
+                    if not self._may_be_outdated(previous, (kind, entity.id, path))
+                )
+                if newer := _newer_parts(kind, old[entity.id], entity, skip):
                     entities[i] = replace(entity, **newer)
         if self.locations:
             self.timezone = self.locations[0].timezone
         for space in self.spaces:
             self.enrich_space(space)
+
+    def _may_be_outdated(self, previous: SystemSnapshot, key: tuple[str, str, str]) -> bool:
+        """True if ``previous`` may have got this part of the configuration after our fetch began.
+
+        We then have it as of that moment too, whichever version is kept.
+        """
+        if self._fetch_started is None:
+            return True
+        known = [previous._changed.get(key), previous._fetch_started]
+        at = max((t for t in known if t is not None), default=None)
+        if at is None or at < self._fetch_started:
+            return False
+        self._changed[key] = max(at, self._changed.get(key, at))
+        return True
+
+    def _note_changes(self, attr: str, update: object, kept: dict[str, Any]) -> None:
+        """Record when the configuration in ``update`` arrived, except what was ``kept`` instead."""
+        changed = getattr(self, "_changed", None)
+        if changed is None:  # snapshot built without __init__ (e.g. SystemSnapshot.__new__)
+            changed = self._changed = {}
+        entity = cast("Any", update)
+        missing: frozenset[str] = getattr(entity, "missing_blocks", frozenset())
+        for path, _ in _DATED_PARTS[attr]:
+            if (
+                _is_config(attr, path)
+                and _CONFIG_BLOCKS.get(path) not in missing
+                and path not in kept
+            ):
+                changed[attr, entity.id, path] = time.monotonic()
 
     def _apply[T](self, kind: str, entity: T) -> T:
         """Merge (or add) an update; returns the object as the snapshot now has it.
@@ -629,12 +642,15 @@ class SystemSnapshot:
         for i, existing in enumerate(items):
             if cast("Any", existing).id != entity_id:
                 continue
+            newer = _newer_parts(attr, existing, entity)
+            self._note_changes(attr, entity, newer)
             if attr in _BLOCK_FIELDS:
                 entity = _merged(attr, existing, entity)
-            elif _newer_parts(attr, existing, entity):
+            elif newer:
                 return existing
             items[i] = entity
             return entity
+        self._note_changes(attr, entity, {})
         items.append(entity)
         return entity
 

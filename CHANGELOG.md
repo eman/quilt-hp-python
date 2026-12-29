@@ -5,11 +5,15 @@
 ### Fixed
 - **A room no longer stays on its Away controls after it returns from Away.** The server can send
   the new controls with a header date from long before, so every later update and fetch looked older
-  than the Away copy and was ignored. Controls dated over a day after their header now go by their
-  own date. (#71)
-- **Edited presets, and names and other settings of rooms, indoor units and Dials, no longer stay
-  outdated for the same reason.** They are ordered the same way, by the new
-  `ComfortSetting.attributes_updated_at` and `settings_updated_at`.
+  than the Away copy and was ignored. Edited presets, and names and other settings of rooms, indoor
+  units and Dials, could stay outdated the same way. (#71)
+
+### Changed
+- Stream updates to controls, settings and presets are ordered by the date of the block itself, not
+  the header's, using the new `settings_updated_at` and `ComfortSetting.attributes_updated_at`.
+- `get_snapshot()` and `keep_newer_reports()` take controls, settings, presets, schedules and other
+  configuration from the fetch, except what an update changed after the fetch began. A copy with a
+  wrong date is thus corrected by the next fetch. Device reports are compared as before.
 
 ## [0.7.6] - 2026-12-19
 

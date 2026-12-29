@@ -313,7 +313,9 @@ def test_coalesce_keeps_each_blocks_own_date() -> None:
 
 def test_coalesce_an_older_block_arriving_late_does_not_win() -> None:
     newer = _dated(_space(hvac_mode=hds.HVAC_MODE_COOL), 200)
-    older = _dated(_space(hvac_mode=hds.HVAC_MODE_HEAT), 150)
+    older = _dated(_space(hvac_mode=hds.HVAC_MODE_HEAT), 250)  # the header's date doesn't count
+    newer.controls.updated_ts.FromNanoseconds(200_000_000_000)
+    older.controls.updated_ts.FromNanoseconds(150_000_000_000)
     merged = _coalesce("space", Space.from_proto(newer), Space.from_proto(older))
     assert merged.controls.hvac_mode == HVACMode.COOL
 

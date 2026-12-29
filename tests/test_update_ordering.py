@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import time
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
+
+import pytest
 
 from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp.client import QuiltClient
@@ -21,6 +25,27 @@ if TYPE_CHECKING:
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 LATER = T0 + timedelta(milliseconds=400)  # same second: whole seconds can't order these
+
+
+def _date_blocks(p: hds.HomeDatastoreSystem, at: datetime) -> None:
+    """Give controls, settings and presets their own date, whatever their header says."""
+    space, idu, dial, qsm = (
+        p.spaces[0],
+        p.indoor_units[0],
+        p.controllers[0],
+        p.quilt_smart_modules[0],
+    )
+    for block in (
+        space.controls,
+        space.settings,
+        idu.controls,
+        idu.settings,
+        dial.controls,
+        dial.settings,
+        qsm.controls,
+        p.comfort_settings[0].attributes,
+    ):
+        block.updated_ts.FromDatetime(at)
 
 
 def _system(n: int, config_at: datetime, report_at: datetime) -> hds.HomeDatastoreSystem:
@@ -63,6 +88,7 @@ def _system(n: int, config_at: datetime, report_at: datetime) -> hds.HomeDatasto
     ):
         msg.updated_ts.FromDatetime(report_at)
     space, idu, dial = p.spaces[0], p.indoor_units[0], p.controllers[0]
+    _date_blocks(p, config_at)
     space.settings.name = f"Room {n}"
     space.controls.hvac_mode = n  # type: ignore[assignment]
     space.controls.heating_temperature_setpoint_c = n
@@ -113,7 +139,6 @@ CONFIG: dict[str, Callable[[SystemSnapshot], Any]] = {
     "update name": lambda s: s.software_update_infos[0].target_version[-1],
     "module led": lambda s: s.quilt_smart_modules[0].led_color_code,
 }
-CONTROLS = {name: get for name, get in CONFIG.items() if not name.endswith("name")}
 REPORTS: dict[str, Callable[[SystemSnapshot], Any]] = {
     "room temp": lambda s: s.spaces[0].state.ambient_temperature_c,
     "occupancy": lambda s: s.spaces[0].occupancy_state,
@@ -148,42 +173,125 @@ def _apply_all(target: SystemSnapshot, source: SystemSnapshot) -> None:
     target.apply_remote_sensor(source.remote_sensors[0])
     target.apply_controller_remote_sensor(source.controller_remote_sensors[0])
     target.apply_software_update_info(source.software_update_infos[0])
-    # Not streamed, so only a fetch can bring a newer one.
-    for kind in ("comfort_settings", "schedule_days", "schedule_weeks", "locations"):
-        if getattr(source, kind)[0].updated_at > getattr(target, kind)[0].updated_at:
-            setattr(target, kind, getattr(source, kind))
+    target.apply_comfort_setting(source.comfort_settings[0])
+    target.apply_schedule_day(source.schedule_days[0])
+    target.apply_schedule_week(source.schedule_weeks[0])
+    target.apply_location(source.locations[0])
 
 
-async def _refetch(current: SystemSnapshot, reply: SystemSnapshot) -> SystemSnapshot:
+async def _refetch(
+    current: SystemSnapshot,
+    reply: SystemSnapshot,
+    during: Callable[[], object] = lambda: None,
+) -> SystemSnapshot:
+    """Fetch ``current``, then ``reply``; ``during`` runs while the second fetch is in flight."""
     client = QuiltClient("user@example.com")
     client._system_id = "sys-1"
     service = AsyncMock()
     connect(client, hds=service)
     service.get_system.return_value = current
     live = await client.get_snapshot()
-    service.get_system.return_value = reply
+
+    async def answer(_system_id: str) -> SystemSnapshot:
+        during()
+        return reply
+
+    service.get_system.side_effect = answer
     fresh = await client.get_snapshot()
     assert live is current
     return fresh
 
 
-async def test_older_refetch_keeps_everything_newer() -> None:
+async def test_updates_during_a_fetch_are_kept() -> None:
+    current = _snapshot(1, T0, T0)
+    update = _snapshot(2, LATER, LATER)
+    fresh = await _refetch(
+        current, _snapshot(1, T0, T0), during=lambda: _apply_all(current, update)
+    )
+    assert _values(fresh, CONFIG | REPORTS) == {2}
+
+
+async def test_update_during_a_fetch_loses_to_a_later_fetched_version() -> None:
+    current = _snapshot(1, T0, T0)
+    update = _snapshot(2, LATER, LATER)
+    reply = _snapshot(1, LATER + timedelta(seconds=5), LATER + timedelta(seconds=5))
+    fresh = await _refetch(current, reply, during=lambda: _apply_all(current, update))
+    assert _values(fresh, CONFIG | REPORTS) == {1}
+
+
+async def test_fetch_replaces_configuration_from_before_it_began() -> None:
+    """So a copy with a wrong date can't last. Device reports still go by their dates."""
     current = _snapshot(1, T0, T0)
     _apply_all(current, _snapshot(2, LATER, LATER))
     fresh = await _refetch(current, _snapshot(1, T0, T0))
+    assert _values(fresh, CONFIG) == {1}
+    assert _values(fresh, REPORTS) == {2}
+
+
+async def test_only_the_blocks_changed_during_a_fetch_are_kept() -> None:
+    current = _snapshot(1, LATER, T0)
+    diff = hds.Space(header=hds.EntityMetadata(object_id="x"))
+    diff.controls.CopyFrom(_system(2, LATER, T0).spaces[0].controls)
+    fresh = await _refetch(
+        current,
+        _snapshot(3, T0, T0),
+        during=lambda: current.apply_space(Space.from_proto(diff)),
+    )
+    assert fresh.spaces[0].controls.heating_setpoint_c == 2
+    assert fresh.spaces[0].name == "Room 3"
+
+
+async def test_an_ignored_update_does_not_protect_the_held_copy() -> None:
+    current = _snapshot(1, LATER, T0)
+    late = _snapshot(1, T0 - timedelta(hours=1), T0)
+    fresh = await _refetch(current, _snapshot(2, T0, T0), during=lambda: _apply_all(current, late))
+    assert _values(fresh, CONFIG) == {2}
+
+
+async def test_an_earlier_fetch_that_ends_last_does_not_undo_a_later_one() -> None:
+    client = QuiltClient("user@example.com")
+    client._system_id = "sys-1"
+    service = AsyncMock()
+    connect(client, hds=service)
+    release = asyncio.Event()
+
+    async def slow(_system_id: str) -> SystemSnapshot:
+        await release.wait()
+        return _snapshot(1, T0, T0)
+
+    service.get_system.side_effect = slow
+    first = asyncio.create_task(client.get_snapshot())
+    await asyncio.sleep(0)
+    service.get_system.side_effect = None
+    service.get_system.return_value = _snapshot(2, LATER, LATER)
+    second = await client.get_snapshot()
+    release.set()
+    assert _values(await first, CONFIG | REPORTS) == {2}
+    assert _values(second, CONFIG | REPORTS) == {2}
+
+
+async def test_changes_kept_by_one_fetch_are_kept_by_an_overlapping_one() -> None:
+    """A second fetch, begun before the change, must not undo it once only the first is held."""
+    held = _snapshot(1, T0, T0)
+    first, second = _snapshot(1, T0, T0), _snapshot(1, T0, T0)
+    held._fetch_started = time.monotonic()
+    first._fetch_started = time.monotonic()
+    second._fetch_started = time.monotonic()
+    _apply_all(held, _snapshot(2, LATER, LATER))
+    first.keep_newer_reports(held)
+    second.keep_newer_reports(first)
+    assert _values(second, CONFIG | REPORTS) == {2}
+
+
+def test_snapshots_from_elsewhere_are_compared_by_date() -> None:
+    fresh = _snapshot(1, T0, T0)
+    fresh.keep_newer_reports(_snapshot(2, LATER, LATER))
     assert _values(fresh, CONFIG | REPORTS) == {2}
 
 
 async def test_newer_refetch_wins() -> None:
     fresh = await _refetch(_snapshot(1, T0, T0), _snapshot(2, LATER, T0 + timedelta(seconds=5)))
     assert _values(fresh, CONFIG | REPORTS) == {2}
-
-
-async def test_settings_and_reports_are_ordered_separately() -> None:
-    current = _snapshot(1, LATER, T0)
-    fresh = await _refetch(current, _snapshot(2, T0, T0 + timedelta(seconds=5)))
-    assert _values(fresh, CONFIG) == {1}
-    assert _values(fresh, REPORTS) == {2}
 
 
 def test_late_stream_update_is_ignored() -> None:
@@ -210,9 +318,12 @@ def test_settings_update_does_not_block_an_earlier_controls_update() -> None:
 
     rename = partial(T0 + timedelta(seconds=2))
     rename.settings.name = "Renamed"
+    rename.settings.updated_ts.FromDatetime(T0 + timedelta(seconds=2))
     current.apply_space(Space.from_proto(rename))
     change = partial(T0 + timedelta(seconds=1))
     change.settings.name = "Room 1"
+    change.settings.updated_ts.FromDatetime(T0)
+    change.controls.updated_ts.FromDatetime(T0 + timedelta(seconds=1))
     change.controls.hvac_mode = hds.HVAC_MODE_HEAT
     change.controls.heating_temperature_setpoint_c = 23
     merged = current.apply_space(Space.from_proto(change))
@@ -230,133 +341,62 @@ async def test_telemetry_update_does_not_date_the_settings() -> None:
     assert current.spaces[0].controls_written_at == T0
 
 
-def _automatic_change(n: int, at: datetime) -> SystemSnapshot:
-    """Controls changed at ``at`` without advancing the header, as auto-away does."""
-    p = _system(n, T0, T0)
-    for kind in (p.spaces, p.indoor_units, p.controllers, p.quilt_smart_modules):
-        kind[0].controls.updated_ts.FromDatetime(at)
-    return SystemSnapshot.from_proto(p)
-
-
-async def test_automatic_change_survives_an_older_refetch() -> None:
-    current = _automatic_change(1, T0)
-    _apply_all(current, _automatic_change(2, LATER))
-    fresh = await _refetch(current, _automatic_change(1, T0))
-    assert _values(fresh, CONTROLS) == {2}
-    _apply_all(fresh, _automatic_change(1, T0))  # a late push
-    assert _values(fresh, CONTROLS) == {2}
-
-
-async def test_controls_dated_in_the_future_do_not_outrank_an_automatic_change() -> None:
-    ahead = datetime.now(UTC) + timedelta(hours=1)
-    fresh = await _refetch(_automatic_change(1, ahead), _automatic_change(2, LATER))
-    assert _values(fresh, CONTROLS) == {2}
-
-
-def _header_went_back(n: int, at: datetime) -> SystemSnapshot:
-    """Controls changed at ``at`` under a header from a year before, as on return from Away."""
-    p = _system(n, T0 - timedelta(days=365), T0)
-    for kind in (p.spaces, p.indoor_units, p.controllers, p.quilt_smart_modules):
-        kind[0].controls.updated_ts.FromDatetime(at)
-    return SystemSnapshot.from_proto(p)
-
-
-async def test_change_with_an_old_header_date_wins() -> None:
-    away, active = _automatic_change(1, T0), _header_went_back(2, T0 + timedelta(hours=6))
-    assert _values(await _refetch(away, active), CONTROLS) == {2}
-    streamed = _automatic_change(1, T0)
-    _apply_all(streamed, active)
-    assert _values(streamed, CONTROLS) == {2}
-
-
-async def test_change_with_an_old_header_date_survives_older_copies() -> None:
-    current = _header_went_back(2, T0 + timedelta(hours=6))
-    fresh = await _refetch(current, _automatic_change(1, T0))
-    assert _values(fresh, CONTROLS) == {2}
-    _apply_all(fresh, _automatic_change(1, T0))  # a late push
-    assert _values(fresh, CONTROLS) == {2}
-
-
-async def test_older_controls_with_an_old_header_date_still_lose() -> None:
-    fresh = await _refetch(_automatic_change(2, T0), _header_went_back(1, T0 - timedelta(hours=6)))
-    assert _values(fresh, CONTROLS) == {2}
-
-
-async def test_future_controls_with_an_old_header_date_do_not_outrank_later_changes() -> None:
-    ahead = datetime.now(UTC) + timedelta(hours=1)
-    fresh = await _refetch(_header_went_back(1, ahead), _automatic_change(2, LATER))
-    assert _values(fresh, CONTROLS) == {2}
-
-
-async def test_dates_that_both_advance_decide_whatever_the_gap() -> None:
-    """Only the older copy's header is over a day behind its controls."""
-
-    def controls(n: int, header_at: datetime, at: datetime) -> SystemSnapshot:
-        p = _system(n, header_at, T0)
-        for kind in (p.spaces, p.indoor_units, p.controllers, p.quilt_smart_modules):
-            kind[0].controls.updated_ts.FromDatetime(at)
-        return SystemSnapshot.from_proto(p)
-
-    older = controls(1, T0 - timedelta(days=2), T0)
-    newer = controls(2, T0 - timedelta(hours=1), T0 + timedelta(minutes=1))
-    assert _values(await _refetch(older, newer), CONTROLS) == {2}
-    assert _values(await _refetch(newer, older), CONTROLS) == {2}
-    streamed = controls(1, T0 - timedelta(days=2), T0)
-    _apply_all(streamed, newer)
-    assert _values(streamed, CONTROLS) == {2}
-    _apply_all(streamed, older)
-    assert _values(streamed, CONTROLS) == {2}
-
-
-SETTINGS = {name: CONFIG[name] for name in ("room name", "unit name", "dial name", "preset name")}
-
-
-def _edited(n: int, header_at: datetime, at: datetime) -> SystemSnapshot:
-    """Settings and presets changed at ``at``, under a header dated ``header_at``."""
+def _own_dates(n: int, header_at: datetime, at: datetime) -> SystemSnapshot:
+    """Controls, settings and presets changed at ``at``, under a header dated ``header_at``."""
     p = _system(n, header_at, T0)
-    for kind in (p.spaces, p.indoor_units, p.controllers):
-        kind[0].settings.updated_ts.FromDatetime(at)
-    p.comfort_settings[0].attributes.updated_ts.FromDatetime(at)
+    _date_blocks(p, at)
     return SystemSnapshot.from_proto(p)
 
 
-def _apply_settings(target: SystemSnapshot, source: SystemSnapshot) -> None:
-    target.apply_space(source.spaces[0])
-    target.apply_indoor_unit(source.indoor_units[0])
-    target.apply_controller(source.controllers[0])
-    target.apply_comfort_setting(source.comfort_settings[0])
+# Schedules, locations and firmware have no date but their header's.
+OWN_DATED = {
+    name: get
+    for name, get in CONFIG.items()
+    if name not in ("day name", "week name", "timezone name", "home name", "update name")
+}
+HEADERS = (T0 - timedelta(days=365), T0 - timedelta(hours=1), T0, T0 + timedelta(days=1))
 
 
-async def test_edit_with_an_old_header_date_wins_and_survives_older_copies() -> None:
-    old_header = T0 - timedelta(days=365)
-    edited = _edited(2, old_header, T0 + timedelta(hours=1))
-    fresh = await _refetch(_edited(1, T0, T0), edited)
-    assert _values(fresh, SETTINGS) == {2}
-    streamed = _edited(1, T0, T0)
-    _apply_settings(streamed, edited)
-    assert _values(streamed, SETTINGS) == {2}
-    _apply_settings(streamed, _edited(1, T0, T0))  # a late push
-    assert _values(streamed, SETTINGS) == {2}
-    fresh = await _refetch(streamed, _edited(1, T0, T0))
-    assert _values(fresh, SETTINGS) == {2}
+@pytest.mark.parametrize("header_at", HEADERS)
+async def test_header_date_does_not_order_updates(header_at: datetime) -> None:
+    """Returning from Away can bring back an old header date; other writes advance it."""
+    newer = _own_dates(2, header_at, T0 + timedelta(hours=6))
+    assert _values(await _refetch(_own_dates(1, T0, T0), newer), OWN_DATED) == {2}
+    streamed = _own_dates(1, T0, T0)
+    _apply_all(streamed, newer)
+    assert _values(streamed, OWN_DATED) == {2}
+    _apply_all(streamed, _own_dates(1, T0, T0))  # a late push
+    assert _values(streamed, OWN_DATED) == {2}
 
 
-async def test_edit_with_an_old_header_date_replaces_a_copy_without_its_own_date() -> None:
-    edited = _edited(2, T0 - timedelta(days=365), T0 + timedelta(hours=1))
-    assert _values(await _refetch(_snapshot(1, T0, T0), edited), SETTINGS) == {2}
+@pytest.mark.parametrize("header_at", HEADERS)
+async def test_header_date_does_not_order_a_fetch_overlapping_an_update(
+    header_at: datetime,
+) -> None:
+    current, away = _own_dates(1, T0, T0), _own_dates(1, T0, T0)
+    newer = _own_dates(2, header_at, T0 + timedelta(hours=6))
+    fresh = await _refetch(current, away, during=lambda: _apply_all(current, newer))
+    assert _values(fresh, OWN_DATED) == {2}
 
 
-async def test_edit_dated_in_the_future_does_not_outrank_later_edits() -> None:
+def test_equally_dated_update_wins() -> None:
+    streamed = _own_dates(1, T0, T0)
+    _apply_all(streamed, _own_dates(2, T0, T0))
+    assert _values(streamed, OWN_DATED) == {2}
+
+
+async def test_date_in_the_future_does_not_outrank_later_changes() -> None:
     ahead = datetime.now(UTC) + timedelta(hours=1)
-    for header_at in (T0, T0 - timedelta(days=365)):
-        fresh = await _refetch(_edited(1, header_at, ahead), _edited(2, T0, LATER))
-        assert _values(fresh, SETTINGS) == {2}
+    streamed = _own_dates(1, T0, ahead)
+    _apply_all(streamed, _own_dates(2, T0, datetime.now(UTC) + timedelta(minutes=1)))
+    assert _values(streamed, OWN_DATED) == {2}
 
 
-async def test_older_settings_with_an_old_header_date_still_lose() -> None:
-    old = _edited(1, T0 - timedelta(days=365), T0 - timedelta(hours=6))
-    fresh = await _refetch(_edited(2, T0, T0), old)
-    assert _values(fresh, SETTINGS) == {2}
+async def test_fetch_corrects_a_wrong_date_after_it_has_passed() -> None:
+    """A clock an hour fast dated the held copy; a real change was missed; the hour is over."""
+    held = _own_dates(1, T0 - timedelta(days=365), T0 + timedelta(hours=1))
+    changed = _own_dates(2, T0 + timedelta(minutes=30), T0 + timedelta(minutes=30))
+    assert _values(await _refetch(held, changed), OWN_DATED) == {2}
 
 
 def test_module_led_can_be_set_to_zero() -> None:
@@ -388,11 +428,15 @@ async def test_kept_preset_type_decides_whether_a_room_is_away() -> None:
         p = _system(1, T0, T0)
         p.spaces[0].controls.comfort_setting_id_string = "x"
         p.comfort_settings[0].attributes.type = kind  # type: ignore[assignment]
-        p.comfort_settings[0].header.updated_ts.FromDatetime(at)
+        p.comfort_settings[0].attributes.updated_ts.FromDatetime(at)
         return SystemSnapshot.from_proto(p)
 
+    current = system(ComfortSettingType.ACTIVE, T0)
+    away = system(ComfortSettingType.AWAY, LATER).comfort_settings[0]
     fresh = await _refetch(
-        system(ComfortSettingType.AWAY, LATER), system(ComfortSettingType.ACTIVE, T0)
+        current,
+        system(ComfortSettingType.ACTIVE, T0),
+        during=lambda: current.apply_comfort_setting(away),
     )
     assert fresh.comfort_settings[0].type is ComfortSettingType.AWAY
     assert fresh.spaces[0].is_away

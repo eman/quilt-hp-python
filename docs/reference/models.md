@@ -205,17 +205,22 @@ snapshot.apply_location(location)
 schedule day or week created later has no topic yet; re-fetch the snapshot and its topics to follow
 it.
 
-A refetch can overlap a stream update and return the older device report. `get_snapshot()` keeps
-newer indoor unit and Dial telemetry merged into any snapshot from the same client that you still hold;
-each of an indoor unit's reports
-(state, presence, occupancy, …) is compared by its own `updated_at`. Everything else comes from the fresh
-snapshot. If updates arrive between `get_snapshot()` returning and you
-replacing your current snapshot, call `fresh.keep_newer_reports(current)` just before the swap.
-Device reports are compared by their own timestamps, and controls and settings by
-`controls_written_at` and `settings_written_at`, and presets by `updated_at`, which the server sets.
-They go by their own date (`controls_updated_at`, `settings_updated_at`, `attributes_updated_at`) if
-the server's dates are equal, or if the two orders differ and their own is over a day later than the
-server's: an automatic change can bring back an old server date.
+A refetch can overlap a stream update and return an older version than the stream delivered.
+`get_snapshot()` therefore keeps what is newer in any snapshot from the same client that you still
+hold:
+
+- Device reports (state, presence, occupancy, …) are each compared by their own `updated_at`.
+- Controls, settings, presets, schedules and other configuration come from the fetch, except a part
+  that an `apply_*()` call changed after the fetch began. The later date then decides.
+
+If updates arrive between `get_snapshot()` returning and you replacing your current snapshot, call
+`fresh.keep_newer_reports(current)` just before the swap; it follows the same rules.
+
+The `apply_*()` methods compare each part by its own date too: `controls_updated_at`,
+`settings_updated_at` and, for presets, `attributes_updated_at`. An update wins if its date is equal
+or later, and a date in the future counts as now. Schedules, locations and software updates go by
+`updated_at`. The server dates `controls_written_at` and `settings_written_at` are for information
+only: an automatic change, such as a room returning from Away, can bring back an old one.
 
 ---
 
