@@ -113,18 +113,15 @@ def block_updated_at(proto: object, part: str) -> datetime | None:
     return timestamp_or_none(getattr(present_submsg(proto, part), "updated_ts", None))
 
 
-def latest_updated_at(*blocks: object) -> datetime | None:
-    """The latest ``updated_ts`` among ``blocks``, or None if none has one."""
-    dates = (timestamp_or_none(getattr(block, "updated_ts", None)) for block in blocks)
-    return max((at for at in dates if at is not None), default=None)
-
-
-def reported_recently(updated_at: datetime | None) -> bool:
+def reported_recently(updated_at: datetime | None, received_at: datetime | None = None) -> bool:
     """True if a device's last state report is within ``DEVICE_ONLINE_WINDOW``.
 
-    A device with no report timestamp at all is offline.
+    ``received_at`` replaces the date of a report from a device whose clock is fast; otherwise
+    the device would count as online until that date. One with no report timestamp is offline.
     """
-    return updated_at is not None and datetime.now(tz=UTC) - updated_at < DEVICE_ONLINE_WINDOW
+    if updated_at is None:
+        return False
+    return datetime.now(tz=UTC) - (received_at or updated_at) < DEVICE_ONLINE_WINDOW
 
 
 def _id_variant_keys(raw: str) -> tuple[str, ...]:

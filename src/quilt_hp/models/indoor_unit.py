@@ -387,6 +387,9 @@ class IndoorUnit:
     """``header.updated_ts`` of the last update with settings."""
     settings_updated_at: datetime | None = None
     """``settings.updated_ts``: the date of the last settings change."""
+    state_received_at: datetime | None = field(default=None, compare=False, repr=False)
+    """When the snapshot first got the current state, if the state is dated later than that (the
+    device's clock is fast). ``is_online`` then goes by this."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``settings``, ``controls``, ``state``, ``relationships``.
@@ -449,7 +452,7 @@ class IndoorUnit:
         The window is 11 minutes, because an idle system reports only every 5 minutes.
         An offline IDU may have stale controls data — treat LED as off.
         """
-        return reported_recently(self.state.updated_at)
+        return reported_recently(self.state.updated_at, self.state_received_at)
 
     @property
     def led_on(self) -> bool:

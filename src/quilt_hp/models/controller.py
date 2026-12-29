@@ -139,6 +139,9 @@ class Controller:
     )
     state_empty: bool = False
     """The server sent a ``state`` with nothing in it: the Dial is offline and has no readings."""
+    state_received_at: datetime | None = field(default=None, compare=False, repr=False)
+    """When the snapshot first got the current state, if the state is dated later than that (the
+    device's clock is fast). ``is_online`` then goes by this."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``settings``, ``controls``, ``state``, ``relationships``, ``hosted_wifi_state``, ``local_comms_health``.
@@ -197,7 +200,7 @@ class Controller:
         with no ``state``, or an empty one. (A sparse stream diff without ``state`` keeps the previous timestamp
         through ``SystemSnapshot.apply_controller``.)
         """
-        return reported_recently(self.state_updated_at)
+        return reported_recently(self.state_updated_at, self.state_received_at)
 
     @classmethod
     def from_proto(cls, proto: object, hw_map: dict[str, object] | None = None) -> Controller:

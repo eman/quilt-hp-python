@@ -210,17 +210,20 @@ A refetch can overlap a stream update and return an older version than the strea
 hold:
 
 - Device reports (state, presence, occupancy, …) are each compared by their own `updated_at`.
-- Controls, settings, presets, schedules and other configuration come from the fetch, except a part
-  that an `apply_*()` call changed after the fetch began. The later date then decides.
+- Controls, settings, presets and other configuration come from the fetch, except a part that an
+  `apply_*()` call changed after the fetch began. The later date then decides.
+- Schedule days and weeks come from the fetch, unless an `apply_*()` call changed them after it
+  began.
 
 If updates arrive between `get_snapshot()` returning and you replacing your current snapshot, call
 `fresh.keep_newer_reports(current)` just before the swap; it follows the same rules.
 
 The `apply_*()` methods compare each part by its own date too: `controls_updated_at`,
-`settings_updated_at`, `attributes_updated_at` (presets, locations, software updates) or
-`changed_at` (schedules). An update wins if its date is equal or later, or if either has none. A
+`settings_updated_at`, `attributes_updated_at` (presets, locations, software updates) or the
+report's `updated_at`. An update wins if its date is equal or later, or if either has none. A
 date never counts as later than when the client first received it, so a fast clock can't outrank
-later changes. The server's own dates (`controls_written_at`, `settings_written_at`, `updated_at`
+later changes or reports. A schedule day or week is replaced by whichever update arrives last: its
+dates can't tell a deleted event from an older copy. The server's own dates (`controls_written_at`, `settings_written_at`, `updated_at`
 on presets, schedules, locations and software updates) are for information only: an automatic
 change, such as a room returning from Away, can bring back an old one.
 
@@ -414,7 +417,8 @@ class IndoorUnitState:
 
 `IndoorUnit.is_online` is computed locally from `state.updated_at`
 (`datetime.now(UTC) - updated_at < quilt_hp.const.DEVICE_ONLINE_WINDOW`, 11 minutes), and `IndoorUnit.led_on` returns `False`
-whenever `is_online` is `False`, even if `led_color_code` is non-zero.
+whenever `is_online` is `False`, even if `led_color_code` is non-zero. If the device's clock is fast
+and the snapshot got the state before its date, that time (`state_received_at`) is used instead.
 
 `fan_speed_rpm` is the actual speed. `fan_speed_setpoint_rpm` is 0 while the fan is on auto, even if
 it is running. Don't use `light_brightness_percent` to tell whether the light is on: it has been seen
@@ -713,7 +717,6 @@ class ScheduleDay:
     space_id: str
     events: list[ScheduleEvent]
     updated_at: datetime | None
-    changed_at: datetime | None              # latest date on its name or events
 ```
 
 #### `ScheduleEvent`
@@ -746,7 +749,6 @@ class ScheduleWeek:
     space_id: str
     days: list[ScheduleWeekDay]
     updated_at: datetime | None
-    changed_at: datetime | None              # latest date on any of its days
 ```
 
 #### `ScheduleWeekDay`

@@ -66,7 +66,7 @@ def _require_blocks(item: Any, block: str) -> None:
 
 def _now_ts() -> Timestamp:
     ts = Timestamp()
-    ts.FromSeconds(int(time.time()))
+    ts.FromNanoseconds(time.time_ns())  # whole seconds would lose to a change in the same second
     return ts
 
 

@@ -181,9 +181,11 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     # These are replaced whole.
     "comfort_settings": (("attributes_updated_at", ()),),
     "software_update_infos": (("attributes_updated_at", ()),),
-    "schedule_days": (("changed_at", ()),),
-    "schedule_weeks": (("changed_at", ()),),
 }
+
+# Sent whole, with a date on each event or day only. Deleting the latest one takes its date along,
+# so dates can't tell that from an older copy: the last to arrive wins.
+_LAST_TO_ARRIVE = ("schedule_days", "schedule_weeks")
 
 
 # The fields each block holds, for the blocks whose absence only ``missing_blocks`` shows. (The
@@ -300,7 +302,6 @@ _CONFIG_BLOCKS = {
     "controls_updated_at": "controls",
     "settings_updated_at": "settings",
     "attributes_updated_at": "attributes",
-    "changed_at": "",  # several blocks, always sent together
 }
 
 # Dates that lay in the future when we first got them, and when that was, by path.
@@ -322,10 +323,11 @@ def _is_newer(previous: datetime | None, current: datetime | None) -> bool:
     return previous is not None and current is not None and previous > current
 
 
-def _config_date(entity: object, path: str, received: _Received) -> datetime | None:
-    """When this part of the configuration changed, as far as its date can be believed.
+def _believable_date(entity: object, path: str, received: _Received) -> datetime | None:
+    """When this part changed or was reported, as far as its date can be believed.
 
-    Whoever changed it dated it, maybe with a fast clock. It can't have changed after we got it.
+    Whoever changed it, or the device, dated it, maybe with a fast clock. It can't be from after we
+    got it.
     If it lies in the future and we don't know when we got it, it says nothing.
     """
     date = _date(entity, path)
@@ -350,14 +352,11 @@ def _newer_parts(
     A part without a date on either side is never kept: an absent state means offline.
     """
     kept: dict[str, Any] = {}
-    for path, names in _DATED_PARTS[kind]:
+    for path, names in _DATED_PARTS.get(kind, ()):
         if path in skip:
             continue
-        if path in _CONFIG_BLOCKS:
-            before = _config_date(previous, path, previous_received)
-            now = _config_date(current, path, received)
-        else:
-            before, now = _date(previous, path), _date(current, path)
+        before = _believable_date(previous, path, previous_received)
+        now = _believable_date(current, path, received)
         if _is_newer(before, now):
             every = (f.name for f in fields(cast("Any", previous)) if f.init)
             kept.update({name: getattr(previous, name) for name in names or every})
@@ -451,11 +450,12 @@ class SystemSnapshot:
     # ``time.monotonic()`` when the fetch began; None if this didn't come from the client.
     _fetch_started: float | None = field(default=None, init=False, repr=False, compare=False)
     # When each part of the configuration was last known to be current, if later than the fetch:
-    # (list, object ID, path in ``_DATED_PARTS``) -> ``time.monotonic()``.
+    # (list, object ID, path in ``_DATED_PARTS``) -> ``time.monotonic()``. The path is empty for
+    # ``_LAST_TO_ARRIVE``.
     _changed: dict[tuple[str, str, str], float] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
-    # For each part of the configuration, the dates that lay in the future when we first got them,
+    # For each part in ``_DATED_PARTS``, the dates that lay in the future when we first got them,
     # and when that was. Without this a wrong date would be believed once it had passed.
     _received: dict[tuple[str, str, str], dict[datetime, datetime]] = field(
         default_factory=dict, init=False, repr=False, compare=False
@@ -593,10 +593,12 @@ class SystemSnapshot:
         it count.
 
         Each device report (state, presence, occupancy, …) is compared by its own timestamp.
-        Configuration (controls, settings, presets, schedules, …) is taken from the fetch, unless
+        Configuration (controls, settings, presets, …) is taken from the fetch, unless
         ``previous`` got it after this fetch began, from an update or a later fetch. The later
         date then decides. The same goes for a snapshot that didn't come from
         ``QuiltClient.get_snapshot()``, since it is not known when it was fetched.
+        Schedule days and weeks have no usable date: they are taken from the fetch, unless
+        ``previous`` is known to have got them after it began.
 
         The set of devices always comes from this snapshot, as does a device it reports with no
         state (offline).
@@ -629,6 +631,13 @@ class SystemSnapshot:
                 )
                 if newer:
                     entities[i] = replace(entity, **newer)
+                self._note_state_receipt(kind, entities[i])
+        for kind in _LAST_TO_ARRIVE:
+            old = {entity.id: entity for entity in getattr(previous, kind)}
+            entities = getattr(self, kind)
+            for i, entity in enumerate(entities):
+                if entity.id in old and self._arrived_later(previous, (kind, entity.id, "")):
+                    entities[i] = old[entity.id]
         if self.locations:
             self.timezone = self.locations[0].timezone
         for space in self.spaces:
@@ -639,13 +648,18 @@ class SystemSnapshot:
 
         We then have it as of that moment too, whichever version is kept.
         """
-        if self._fetch_started is None:
-            return True
-        known = [previous._changed.get(key), previous._fetch_started]
-        at = max((t for t in known if t is not None), default=None)
-        if at is None:
-            return True
-        if at < self._fetch_started:
+        unknown = self._fetch_started is None or previous._known_at(key) is None
+        return unknown or self._arrived_later(previous, key)
+
+    def _known_at(self, key: tuple[str, str, str]) -> float | None:
+        """When we last got this part of the configuration, or None if that isn't known."""
+        known = (self._changed.get(key), self._fetch_started)
+        return max((t for t in known if t is not None), default=None)
+
+    def _arrived_later(self, previous: SystemSnapshot, key: tuple[str, str, str]) -> bool:
+        """True if ``previous`` is known to have got this part after our fetch began."""
+        at = previous._known_at(key)
+        if at is None or self._fetch_started is None or at < self._fetch_started:
             return False
         self._changed[key] = max(at, self._changed.get(key, at))
         return True
@@ -658,6 +672,7 @@ class SystemSnapshot:
         for kind in _DATED_PARTS:
             for entity in getattr(self, kind):
                 self._note_future_dates(kind, entity, began)
+                self._note_state_receipt(kind, entity)
 
     def _remember_received(
         self, key: tuple[str, str, str], date: datetime, received_at: datetime
@@ -671,7 +686,7 @@ class SystemSnapshot:
         """This object's entries in ``_received``, by path."""
         return {
             path: dict(self._received[attr, entity_id, path])
-            for path, _ in _DATED_PARTS[attr]
+            for path, _ in _DATED_PARTS.get(attr, ())
             if (attr, entity_id, path) in self._received
         }
 
@@ -680,16 +695,26 @@ class SystemSnapshot:
     ) -> None:
         """Remember when we got dates that still lie in the future (``received_at``, or now)."""
         now = datetime.now(UTC)
-        for path, _ in _DATED_PARTS[attr]:
-            date = _date(entity, path) if path in _CONFIG_BLOCKS else None
+        for path, _ in _DATED_PARTS.get(attr, ()):
+            date = _date(entity, path)
             if date is not None and date > now:
                 self._remember_received((attr, entity.id, path), date, received_at or now)
+
+    def _note_state_receipt(self, attr: str, entity: Any) -> None:
+        """Tell a unit or Dial when we got its state, if that is dated later: see ``is_online``."""
+        path = {"indoor_units": "state.updated_at", "controllers": "state_updated_at"}.get(attr)
+        if path is not None:
+            dates = self._received.get((attr, entity.id, path), {})
+            date = _date(entity, path)
+            entity.state_received_at = dates.get(date) if date is not None else None
 
     def _note_changes(self, attr: str, update: object, kept: dict[str, Any]) -> None:
         """Record when the configuration in ``update`` arrived, except what was ``kept`` instead."""
         entity = cast("Any", update)
+        if attr in _LAST_TO_ARRIVE:
+            self._changed[attr, entity.id, ""] = time.monotonic()
         missing: frozenset[str] = getattr(entity, "missing_blocks", frozenset())
-        for path, _ in _DATED_PARTS[attr]:
+        for path, _ in _DATED_PARTS.get(attr, ()):
             block = _CONFIG_BLOCKS.get(path)
             if block is not None and block not in missing and path not in kept:
                 self._changed[attr, entity.id, path] = time.monotonic()
@@ -699,7 +724,7 @@ class SystemSnapshot:
 
         Devices, sensors and rooms are merged: blocks the update leaves out, or has an older
         version of, keep their value. Other objects are sent whole, so they are replaced,
-        unless the update is an older copy.
+        unless the update is an older copy (which can't be told for schedules).
         """
         entity_id = cast("Any", entity).id
         if self._is_removed(kind, entity_id):
@@ -728,9 +753,11 @@ class SystemSnapshot:
                 return existing
             elif newer:
                 entity = replace(cast("Any", entity), **newer)
+            self._note_state_receipt(attr, entity)
             items[i] = entity
             return entity
         self._note_future_dates(attr, entity)
+        self._note_state_receipt(attr, entity)
         self._note_changes(attr, entity, {})
         items.append(entity)
         return entity
