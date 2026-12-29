@@ -253,6 +253,41 @@ async def test_controls_dated_in_the_future_do_not_outrank_an_automatic_change()
     assert _values(fresh, CONTROLS) == {2}
 
 
+def _header_went_back(n: int, at: datetime) -> SystemSnapshot:
+    """Controls changed at ``at`` under a header from a year before, as on return from Away."""
+    p = _system(n, T0 - timedelta(days=365), T0)
+    for kind in (p.spaces, p.indoor_units, p.controllers, p.quilt_smart_modules):
+        kind[0].controls.updated_ts.FromDatetime(at)
+    return SystemSnapshot.from_proto(p)
+
+
+async def test_change_with_an_old_header_date_wins() -> None:
+    away, active = _automatic_change(1, T0), _header_went_back(2, T0 + timedelta(hours=6))
+    assert _values(await _refetch(away, active), CONTROLS) == {2}
+    streamed = _automatic_change(1, T0)
+    _apply_all(streamed, active)
+    assert _values(streamed, CONTROLS) == {2}
+
+
+async def test_change_with_an_old_header_date_survives_older_copies() -> None:
+    current = _header_went_back(2, T0 + timedelta(hours=6))
+    fresh = await _refetch(current, _automatic_change(1, T0))
+    assert _values(fresh, CONTROLS) == {2}
+    _apply_all(fresh, _automatic_change(1, T0))  # a late push
+    assert _values(fresh, CONTROLS) == {2}
+
+
+async def test_older_controls_with_an_old_header_date_still_lose() -> None:
+    fresh = await _refetch(_automatic_change(2, T0), _header_went_back(1, T0 - timedelta(hours=6)))
+    assert _values(fresh, CONTROLS) == {2}
+
+
+async def test_future_controls_with_an_old_header_date_do_not_outrank_later_changes() -> None:
+    ahead = datetime.now(UTC) + timedelta(hours=1)
+    fresh = await _refetch(_header_went_back(1, ahead), _automatic_change(2, LATER))
+    assert _values(fresh, CONTROLS) == {2}
+
+
 def test_module_led_can_be_set_to_zero() -> None:
     snapshot = _snapshot(1, T0, T0)
     off = hds.QuiltSmartModule(header=hds.EntityMetadata(object_id="x"))

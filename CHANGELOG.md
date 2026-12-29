@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Fixed
+- **A room no longer stays on its Away controls after it returns from Away.** The server can send
+  the new controls with a header date from long before, so every later update and fetch looked older
+  than the Away copy and was ignored. Controls dated over a day after their header now go by their
+  own date. (#71)
+
 ## [0.7.6] - 2026-12-19
 
 The library starts faster and uses less memory without boto3, and the TUI's Devices screen no longer

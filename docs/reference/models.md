@@ -212,8 +212,9 @@ each of an indoor unit's reports
 snapshot. If updates arrive between `get_snapshot()` returning and you
 replacing your current snapshot, call `fresh.keep_newer_reports(current)` just before the swap.
 Device reports are compared by their own timestamps, and controls and settings by
-`controls_written_at` and `settings_written_at`, which the server sets, then controls by
-`controls_updated_at`.
+`controls_written_at` and `settings_written_at`, which the server sets. Controls go by
+`controls_updated_at` if the server's dates are equal, or if it is over a day later than the
+server's date: an automatic change can bring back an old one.
 
 ---
 

@@ -287,6 +287,10 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
 # How far ahead of the local clock a change may be dated and still be believed.
 _CLOCK_TOLERANCE = timedelta(seconds=10)
 
+# Controls dated this much later than their header were not written along with it. A smaller gap
+# can be the wrong clock (or time zone) of whoever set them.
+_HEADER_GAP = timedelta(days=1)
+
 
 def _date(entity: object, path: str) -> datetime | None:
     value: Any = entity
@@ -300,22 +304,44 @@ def _is_newer(previous: datetime | None, current: datetime | None) -> bool:
     return previous is not None and current is not None and previous > current
 
 
+def _believable(changed: datetime | None) -> bool:
+    """False for a date in the future: the clock that set it is wrong."""
+    return changed is not None and changed <= datetime.now(UTC) + _CLOCK_TOLERANCE
+
+
+def _controls_date(entity: object) -> datetime | None:
+    """When the controls were stored: the server's date, unless it isn't about these controls.
+
+    An automatic change, such as a room returning from Away, can bring back a header date from
+    long before. The controls' own date is then the only one that says when they changed.
+    """
+    written = _date(entity, "controls_written_at")
+    changed = _date(entity, "controls_updated_at")
+    if (
+        written is not None
+        and changed is not None
+        and changed - written > _HEADER_GAP
+        and _believable(changed)
+    ):
+        return changed
+    return written
+
+
 def _controls_are_newer(previous: object, current: object) -> bool:
     """True if ``previous`` has the later controls.
 
-    The server's date decides when it differs. Automatic changes may not advance it, so for
-    equal dates the controls' own date decides, unless it lies in the future: the clock of
-    whoever set it is then wrong, and it would outrank every later change.
+    The server's date decides when it differs (see ``_controls_date``). Automatic changes may
+    not advance it, so for equal dates the controls' own date decides, unless it lies in the
+    future: it would then outrank every later change.
     """
     before, now = _date(previous, "controls_written_at"), _date(current, "controls_written_at")
     if before != now:
-        return _is_newer(before, now)
+        return _is_newer(_controls_date(previous), _controls_date(current))
     changed = _date(previous, "controls_updated_at")
     return (
         before is not None
         and _is_newer(changed, _date(current, "controls_updated_at"))
-        and changed is not None
-        and changed <= datetime.now(UTC) + _CLOCK_TOLERANCE
+        and _believable(changed)
     )
 
 
@@ -546,9 +572,10 @@ class SystemSnapshot:
         Pass the snapshot that is current *after* the fetch, so updates that arrived during
         it count. Each device report (state, presence, occupancy, …) is compared by its own
         timestamp. Controls and settings are compared by ``controls_written_at`` and
-        ``settings_written_at``, which the server sets, and controls then by
-        ``controls_updated_at``. The set of devices always comes from this snapshot, as does a
-        device it reports with no state (offline).
+        ``settings_written_at``, which the server sets. Controls go by ``controls_updated_at``
+        if the server's dates are equal, or if it is over a day later than the server's date.
+        The set of devices always comes from this snapshot, as does a device it reports with no
+        state (offline).
         """
         if previous is self:
             return
