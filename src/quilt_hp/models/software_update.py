@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import IntEnum
 
-from quilt_hp.models._helpers import enum_or, header_updated_at
+from quilt_hp.models._helpers import block_updated_at, enum_or, header_updated_at
 
 
 class SoftwareUpdateState(IntEnum):
@@ -79,7 +79,9 @@ class SoftwareUpdateInfo:
     progress_unit: SoftwareUpdateProgressUnit
     """Unit for the progress values."""
     updated_at: datetime | None = None
-    """When the server last stored this record."""
+    """``header.updated_ts``. For an idle record it can be the date the record was created."""
+    attributes_updated_at: datetime | None = None
+    """``attributes.updated_ts``; None for an idle record, which is sent empty."""
 
     @classmethod
     def from_proto(cls, proto: object) -> SoftwareUpdateInfo:
@@ -97,4 +99,5 @@ class SoftwareUpdateInfo:
                 SoftwareUpdateProgressUnit, a.progress_unit, SoftwareUpdateProgressUnit.UNSPECIFIED
             ),
             updated_at=header_updated_at(proto),
+            attributes_updated_at=block_updated_at(proto, "attributes"),
         )

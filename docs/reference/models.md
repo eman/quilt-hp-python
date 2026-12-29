@@ -205,15 +205,24 @@ snapshot.apply_location(location)
 schedule day or week created later has no topic yet; re-fetch the snapshot and its topics to follow
 it.
 
-A refetch can overlap a stream update and return the older device report. `get_snapshot()` keeps
-newer indoor unit and Dial telemetry merged into any snapshot from the same client that you still hold;
-each of an indoor unit's reports
-(state, presence, occupancy, …) is compared by its own `updated_at`. Everything else comes from the fresh
-snapshot. If updates arrive between `get_snapshot()` returning and you
-replacing your current snapshot, call `fresh.keep_newer_reports(current)` just before the swap.
-Device reports are compared by their own timestamps, and controls and settings by
-`controls_written_at` and `settings_written_at`, which the server sets, then controls by
-`controls_updated_at`.
+A refetch can overlap a stream update and return an older version than the stream delivered.
+`get_snapshot()` therefore keeps what is newer in any snapshot from the same client that you still
+hold:
+
+- Device reports (state, presence, occupancy, …) are each compared by their own `updated_at`.
+- Controls, settings, presets, schedules and other configuration come from the fetch, except a part
+  that an `apply_*()` call changed after the fetch began. The later date then decides.
+
+If updates arrive between `get_snapshot()` returning and you replacing your current snapshot, call
+`fresh.keep_newer_reports(current)` just before the swap; it follows the same rules.
+
+The `apply_*()` methods compare each part by its own date too: `controls_updated_at`,
+`settings_updated_at`, `attributes_updated_at` (presets, locations, software updates) or
+`changed_at` (schedules). An update wins if its date is equal or later, or if either has none. A
+date never counts as later than when the client first received it, so a fast clock can't outrank
+later changes. The server's own dates (`controls_written_at`, `settings_written_at`, `updated_at`
+on presets, schedules, locations and software updates) are for information only: an automatic
+change, such as a room returning from Away, can bring back an old one.
 
 ---
 
@@ -338,6 +347,7 @@ class IndoorUnit:
     created_at: datetime | None  # when the unit was added to the system
     controls_written_at: datetime | None     # server date of the last update with controls
     settings_written_at: datetime | None     # server date of the last update with settings
+    settings_updated_at: datetime | None     # date of the last settings change
     missing_blocks: frozenset[str]           # blocks the message left out (see Space)
     controls_updated_at: datetime | None     # date of the last controls change, by its author's clock
 ```
@@ -581,6 +591,7 @@ class Controller:
     state_empty: bool                        # the server sent an empty state: the Dial is offline
     controls_written_at: datetime | None     # server date of the last update with controls
     settings_written_at: datetime | None     # server date of the last update with settings
+    settings_updated_at: datetime | None     # date of the last settings change
     missing_blocks: frozenset[str]           # blocks the message left out (see Space)
     controls_updated_at: datetime | None     # date of the last controls change, by its author's clock
 ```
@@ -684,7 +695,8 @@ class ComfortSetting:
     louver_fixed_position: float
     fan_speed_mode_raw: int
     fan_speed_percent_raw: float
-    updated_at: datetime | None
+    updated_at: datetime | None              # server date; can go back to an old one
+    attributes_updated_at: datetime | None   # date of the last edit, by its author's clock
 ```
 
 A named HVAC preset. Spaces reference comfort settings by `controls.comfort_setting_id`.
@@ -701,6 +713,7 @@ class ScheduleDay:
     space_id: str
     events: list[ScheduleEvent]
     updated_at: datetime | None
+    changed_at: datetime | None              # latest date on its name or events
 ```
 
 #### `ScheduleEvent`
@@ -733,6 +746,7 @@ class ScheduleWeek:
     space_id: str
     days: list[ScheduleWeekDay]
     updated_at: datetime | None
+    changed_at: datetime | None              # latest date on any of its days
 ```
 
 #### `ScheduleWeekDay`
@@ -771,6 +785,8 @@ class Location:
     timezone: str
     schedule_paused: bool
     updated_at: datetime | None
+    attributes_updated_at: datetime | None   # date of the last name or timezone change
+    controls_updated_at: datetime | None     # date of the last schedule pause or resume
 ```
 
 Location metadata embedded in `SystemSnapshot`.
@@ -843,6 +859,7 @@ class SoftwareUpdateInfo:
     total_progress: float
     progress_unit: SoftwareUpdateProgressUnit  # PERCENT, BYTES, SECONDS
     updated_at: datetime | None
+    attributes_updated_at: datetime | None   # None for an idle record
 ```
 
 Firmware/software update record associated with an indoor unit, outdoor unit, controller, or QSM.

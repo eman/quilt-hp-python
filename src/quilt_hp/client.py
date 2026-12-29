@@ -358,10 +358,11 @@ class QuiltClient:
         Pass ``system_id`` to query a specific system (bypasses and does not
         populate the cache for the default system).
 
-        A fetch can overlap a stream update and return an older device report than
-        the stream delivered. Newer reports merged into any snapshot this client
-        returned for the system, and that you still hold, are therefore kept, also
-        after ``invalidate_snapshot()`` (see ``SystemSnapshot.keep_newer_reports``).
+        A fetch can overlap a stream update and return an older version than the stream
+        delivered. Newer device reports, and configuration changes that arrived during the
+        fetch, are therefore kept if they were merged into any snapshot this client returned
+        for the system and that you still hold, also after ``invalidate_snapshot()`` (see
+        ``SystemSnapshot.keep_newer_reports``).
         """
         sid = await self._resolve_system_id(system_id)
 
@@ -389,8 +390,10 @@ class QuiltClient:
         return await self._fetch_snapshot(sid)
 
     async def _fetch_snapshot(self, system_id: str) -> SystemSnapshot:
-        """Fetch a snapshot, keeping newer device reports from ones still in use."""
+        """Fetch a snapshot, keeping what is newer in ones still in use."""
+        started = time.monotonic()
         snapshot = await self._connected().hds.get_system(system_id)
+        snapshot._mark_fetched(started)
         # Looked up after the fetch, so updates that arrived during it count.
         live = [ref for ref in self._live_snapshots.get(system_id, ()) if ref() is not None]
         for ref in live:

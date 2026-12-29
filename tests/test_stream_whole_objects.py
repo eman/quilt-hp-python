@@ -37,6 +37,7 @@ def _preset(
     cs.attributes.hvac_mode = hds.HVAC_MODE_HEAT
     cs.attributes.heating_temperature_setpoint_c = heat
     cs.attributes.cooling_temperature_setpoint_c = 24.0
+    cs.attributes.updated_ts.FromSeconds(at)
     return cs
 
 
@@ -49,6 +50,8 @@ def _location(paused: bool, at: int, tz: str = "America/Los_Angeles") -> hds.Loc
     loc.controls.schedule_execution = (
         hds.SCHEDULE_EXECUTION_PAUSED if paused else hds.SCHEDULE_EXECUTION_RUNNING
     )
+    loc.attributes.updated_ts.FromSeconds(at)
+    loc.controls.updated_ts.FromSeconds(at)
     return loc
 
 
