@@ -303,8 +303,11 @@ _CONFIG_BLOCKS = {
     "changed_at": "",  # several blocks, always sent together
 }
 
-# A date that lay in the future when we first got it, and when that was, by path.
-type _Received = Mapping[str, tuple[datetime, datetime]]
+# Dates that lay in the future when we first got them, and when that was, by path.
+type _Received = Mapping[str, Mapping[datetime, datetime]]
+
+# How many such dates to remember for each part: enough for copies that arrive late or twice.
+_MAX_RECEIVED = 16
 
 
 def _date(entity: object, path: str) -> datetime | None:
@@ -328,9 +331,8 @@ def _config_date(entity: object, path: str, received: _Received) -> datetime | N
     date = _date(entity, path)
     if date is None:
         return None
-    first = received.get(path)
-    if first is not None and first[0] == date:
-        return first[1]
+    if (first := received.get(path, {}).get(date)) is not None:
+        return first
     return date if date <= datetime.now(UTC) else None
 
 
@@ -453,9 +455,9 @@ class SystemSnapshot:
     _changed: dict[tuple[str, str, str], float] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
-    # For each part of the configuration, the last date that lay in the future when we got it, and
-    # when that was. Without this a wrong date would be believed once it had passed.
-    _received: dict[tuple[str, str, str], tuple[datetime, datetime]] = field(
+    # For each part of the configuration, the dates that lay in the future when we first got them,
+    # and when that was. Without this a wrong date would be believed once it had passed.
+    _received: dict[tuple[str, str, str], dict[datetime, datetime]] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
 
@@ -614,23 +616,19 @@ class SystemSnapshot:
                     if not self._may_be_outdated(previous, (kind, entity.id, path))
                 )
                 theirs = previous._received_dates(kind, entity.id)
-                ours = self._received_dates(kind, entity.id)
-                for path, first in theirs.items():
-                    # They got the same copy before us.
-                    if path not in ours or ours[path][0] == first[0]:
-                        self._received[kind, entity.id, path] = ours[path] = first
+                for path, dates in theirs.items():
+                    for date, received_at in dates.items():
+                        self._remember_received((kind, entity.id, path), date, received_at)
                 newer = _newer_parts(
                     kind,
                     old[entity.id],
                     entity,
                     previous_received=theirs,
-                    received=ours,
+                    received=self._received_dates(kind, entity.id),
                     skip=skip,
                 )
                 if newer:
                     entities[i] = replace(entity, **newer)
-                    for path in theirs.keys() & newer.keys():
-                        self._received[kind, entity.id, path] = theirs[path]
         if self.locations:
             self.timezone = self.locations[0].timezone
         for space in self.spaces:
@@ -661,10 +659,18 @@ class SystemSnapshot:
             for entity in getattr(self, kind):
                 self._note_future_dates(kind, entity, began)
 
-    def _received_dates(self, attr: str, entity_id: str) -> dict[str, tuple[datetime, datetime]]:
+    def _remember_received(
+        self, key: tuple[str, str, str], date: datetime, received_at: datetime
+    ) -> None:
+        dates = self._received.setdefault(key, {})
+        dates[date] = min(received_at, dates.get(date, received_at))
+        if len(dates) > _MAX_RECEIVED:
+            del dates[min(dates, key=lambda d: dates[d])]
+
+    def _received_dates(self, attr: str, entity_id: str) -> dict[str, dict[datetime, datetime]]:
         """This object's entries in ``_received``, by path."""
         return {
-            path: self._received[attr, entity_id, path]
+            path: dict(self._received[attr, entity_id, path])
             for path, _ in _DATED_PARTS[attr]
             if (attr, entity_id, path) in self._received
         }
@@ -676,9 +682,8 @@ class SystemSnapshot:
         now = datetime.now(UTC)
         for path, _ in _DATED_PARTS[attr]:
             date = _date(entity, path) if path in _CONFIG_BLOCKS else None
-            key = (attr, entity.id, path)
-            if date is not None and date > now and self._received.get(key, (None,))[0] != date:
-                self._received[key] = (date, received_at or now)
+            if date is not None and date > now:
+                self._remember_received((attr, entity.id, path), date, received_at or now)
 
     def _note_changes(self, attr: str, update: object, kept: dict[str, Any]) -> None:
         """Record when the configuration in ``update`` arrived, except what was ``kept`` instead."""

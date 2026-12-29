@@ -440,6 +440,31 @@ def test_a_wrong_date_is_not_believed_once_it_has_passed() -> None:
         assert _values(current, CONFIG) == {2}
 
 
+def test_every_future_date_is_remembered() -> None:
+    """Changes dated 13:00 and 14:00 arrive at 12:00 and 12:01; the first comes again at 13:05."""
+    first = _own_dates(1, T0, T0 + timedelta(hours=1))
+    second = _own_dates(2, T0, T0 + timedelta(hours=2))
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(2, T0 - timedelta(hours=1), T0)
+        _apply_all(current, first)
+        clock.move_to(T0 + timedelta(minutes=1))
+        _apply_all(current, second)
+        clock.move_to(T0 + timedelta(minutes=65))
+        fresh = _own_dates(2, T0, T0 + timedelta(hours=2))
+        fresh.keep_newer_reports(current)
+        for snapshot in (current, fresh):
+            _apply_all(snapshot, first)
+            assert _values(snapshot, CONFIG) == {2}
+
+
+def test_remembered_future_dates_are_limited() -> None:
+    current = _snapshot(1, T0, T0)
+    for minute in range(100):
+        ahead = datetime.now(UTC) + timedelta(hours=1, minutes=minute)
+        current.apply_space(_own_dates(1, T0, ahead).spaces[0])
+    assert max(len(dates) for dates in current._received.values()) == 16
+
+
 def test_a_held_future_date_does_not_block_a_correctly_dated_update() -> None:
     with time_machine.travel(T0, tick=False) as clock:
         current = _snapshot(2, T0 - timedelta(hours=1), T0)
