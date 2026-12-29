@@ -9,14 +9,17 @@ from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock
 
 import pytest
+import time_machine
 
 from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp.client import QuiltClient
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import ComfortSettingType, WifiConnectionState
 from quilt_hp.models.qsm import QuiltSmartModule
+from quilt_hp.models.schedule import ScheduleDay
+from quilt_hp.models.software_update import SoftwareUpdateInfo
 from quilt_hp.models.space import Space
-from quilt_hp.models.system import SystemSnapshot
+from quilt_hp.models.system import Location, SystemSnapshot
 from tests.client_harness import connect
 
 if TYPE_CHECKING:
@@ -28,7 +31,7 @@ LATER = T0 + timedelta(milliseconds=400)  # same second: whole seconds can't ord
 
 
 def _date_blocks(p: hds.HomeDatastoreSystem, at: datetime) -> None:
-    """Give controls, settings and presets their own date, whatever their header says."""
+    """Give each part of the configuration its own date, whatever their header says."""
     space, idu, dial, qsm = (
         p.spaces[0],
         p.indoor_units[0],
@@ -44,6 +47,11 @@ def _date_blocks(p: hds.HomeDatastoreSystem, at: datetime) -> None:
         dial.settings,
         qsm.controls,
         p.comfort_settings[0].attributes,
+        p.schedule_days[0].attributes,
+        p.schedule_weeks[0].days[0],
+        p.locations[0].attributes,
+        p.locations[0].controls,
+        p.software_update_infos[0].attributes,
     ):
         block.updated_ts.FromDatetime(at)
 
@@ -88,7 +96,6 @@ def _system(n: int, config_at: datetime, report_at: datetime) -> hds.HomeDatasto
     ):
         msg.updated_ts.FromDatetime(report_at)
     space, idu, dial = p.spaces[0], p.indoor_units[0], p.controllers[0]
-    _date_blocks(p, config_at)
     space.settings.name = f"Room {n}"
     space.controls.hvac_mode = n  # type: ignore[assignment]
     space.controls.heating_temperature_setpoint_c = n
@@ -116,6 +123,7 @@ def _system(n: int, config_at: datetime, report_at: datetime) -> hds.HomeDatasto
     p.locations[0].attributes.name = f"Home {n}"
     p.locations[0].attributes.tz_identifier = f"Zone/{n}"
     p.software_update_infos[0].attributes.target_version = f"v{n}"
+    _date_blocks(p, config_at)
     return p
 
 
@@ -342,18 +350,12 @@ async def test_telemetry_update_does_not_date_the_settings() -> None:
 
 
 def _own_dates(n: int, header_at: datetime, at: datetime) -> SystemSnapshot:
-    """Controls, settings and presets changed at ``at``, under a header dated ``header_at``."""
+    """Configuration changed at ``at``, under a header dated ``header_at``."""
     p = _system(n, header_at, T0)
     _date_blocks(p, at)
     return SystemSnapshot.from_proto(p)
 
 
-# Schedules, locations and firmware have no date but their header's.
-OWN_DATED = {
-    name: get
-    for name, get in CONFIG.items()
-    if name not in ("day name", "week name", "timezone name", "home name", "update name")
-}
 HEADERS = (T0 - timedelta(days=365), T0 - timedelta(hours=1), T0, T0 + timedelta(days=1))
 
 
@@ -361,12 +363,12 @@ HEADERS = (T0 - timedelta(days=365), T0 - timedelta(hours=1), T0, T0 + timedelta
 async def test_header_date_does_not_order_updates(header_at: datetime) -> None:
     """Returning from Away can bring back an old header date; other writes advance it."""
     newer = _own_dates(2, header_at, T0 + timedelta(hours=6))
-    assert _values(await _refetch(_own_dates(1, T0, T0), newer), OWN_DATED) == {2}
+    assert _values(await _refetch(_own_dates(1, T0, T0), newer), CONFIG) == {2}
     streamed = _own_dates(1, T0, T0)
     _apply_all(streamed, newer)
-    assert _values(streamed, OWN_DATED) == {2}
+    assert _values(streamed, CONFIG) == {2}
     _apply_all(streamed, _own_dates(1, T0, T0))  # a late push
-    assert _values(streamed, OWN_DATED) == {2}
+    assert _values(streamed, CONFIG) == {2}
 
 
 @pytest.mark.parametrize("header_at", HEADERS)
@@ -376,27 +378,27 @@ async def test_header_date_does_not_order_a_fetch_overlapping_an_update(
     current, away = _own_dates(1, T0, T0), _own_dates(1, T0, T0)
     newer = _own_dates(2, header_at, T0 + timedelta(hours=6))
     fresh = await _refetch(current, away, during=lambda: _apply_all(current, newer))
-    assert _values(fresh, OWN_DATED) == {2}
+    assert _values(fresh, CONFIG) == {2}
 
 
 def test_equally_dated_update_wins() -> None:
     streamed = _own_dates(1, T0, T0)
     _apply_all(streamed, _own_dates(2, T0, T0))
-    assert _values(streamed, OWN_DATED) == {2}
+    assert _values(streamed, CONFIG) == {2}
 
 
 async def test_date_in_the_future_does_not_outrank_later_changes() -> None:
     ahead = datetime.now(UTC) + timedelta(hours=1)
     streamed = _own_dates(1, T0, ahead)
     _apply_all(streamed, _own_dates(2, T0, datetime.now(UTC) + timedelta(minutes=1)))
-    assert _values(streamed, OWN_DATED) == {2}
+    assert _values(streamed, CONFIG) == {2}
 
 
 async def test_fetch_corrects_a_wrong_date_after_it_has_passed() -> None:
     """A clock an hour fast dated the held copy; a real change was missed; the hour is over."""
     held = _own_dates(1, T0 - timedelta(days=365), T0 + timedelta(hours=1))
     changed = _own_dates(2, T0 + timedelta(minutes=30), T0 + timedelta(minutes=30))
-    assert _values(await _refetch(held, changed), OWN_DATED) == {2}
+    assert _values(await _refetch(held, changed), CONFIG) == {2}
 
 
 def test_module_led_can_be_set_to_zero() -> None:
@@ -421,6 +423,91 @@ def test_undated_wifi_disconnect_is_not_taken_for_an_absent_link() -> None:
     assert merged.hosted_wifi is not None
     assert not merged.hosted_wifi.connected
     assert merged.wifi_ssid is None
+
+
+def test_a_wrong_date_is_not_believed_once_it_has_passed() -> None:
+    """A clock an hour fast dates a change 13:00; it arrives at 12:00, a real one at 13:05."""
+    wrong = _own_dates(1, T0, T0 + timedelta(hours=1))
+    real = _own_dates(2, T0, T0 + timedelta(minutes=30))
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(2, T0 - timedelta(hours=1), T0)
+        _apply_all(current, wrong)
+        assert _values(current, CONFIG) == {1}
+        clock.move_to(T0 + timedelta(minutes=65))
+        _apply_all(current, real)
+        assert _values(current, CONFIG) == {2}
+        _apply_all(current, wrong)  # a late push
+        assert _values(current, CONFIG) == {2}
+
+
+def test_a_held_future_date_does_not_block_a_correctly_dated_update() -> None:
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(2, T0 - timedelta(hours=1), T0)
+        _apply_all(current, _own_dates(1, T0, T0 + timedelta(hours=1)))
+        clock.move_to(T0 + timedelta(seconds=60))
+        _apply_all(current, _own_dates(2, T0, T0 + timedelta(seconds=59)))
+        assert _values(current, CONFIG) == {2}
+
+
+def test_a_change_made_during_a_fetch_beats_a_fetched_future_date() -> None:
+    with time_machine.travel(T0 + timedelta(seconds=5), tick=False):
+        started = time.monotonic() - 5  # at T0; time_machine leaves this clock alone
+        fetched = _own_dates(1, T0, T0 + timedelta(hours=1))
+        fetched._mark_fetched(started)
+        _apply_all(fetched, _own_dates(2, T0, T0 + timedelta(seconds=3)))
+        assert _values(fetched, CONFIG) == {2}
+
+
+async def test_a_fetch_is_compared_by_date_with_a_snapshot_of_unknown_age() -> None:
+    fresh = _snapshot(1, T0, T0)
+    fresh._mark_fetched(time.monotonic())
+    fresh.keep_newer_reports(_snapshot(2, LATER, LATER))
+    assert _values(fresh, CONFIG | REPORTS) == {2}
+
+
+async def test_a_wrong_date_is_remembered_across_fetches() -> None:
+    wrong = _own_dates(1, T0, T0 + timedelta(hours=1))
+    with time_machine.travel(T0, tick=False) as clock:
+        current = await _refetch(_own_dates(1, T0, T0 + timedelta(hours=1)), wrong)
+        clock.move_to(T0 + timedelta(minutes=65))
+        reply = _own_dates(1, T0, T0 + timedelta(hours=1))
+        fresh = await _refetch(current, reply)
+        _apply_all(fresh, _own_dates(2, T0, T0 + timedelta(minutes=30)))
+        assert _values(fresh, CONFIG) == {2}
+
+
+def test_location_parts_are_ordered_separately() -> None:
+    def location(name: str, paused: int, named_at: datetime, paused_at: datetime) -> Location:
+        p = hds.Location(header=hds.EntityMetadata(object_id="x"))
+        p.attributes.name = name
+        p.attributes.updated_ts.FromDatetime(named_at)
+        p.controls.schedule_execution = paused  # type: ignore[assignment]
+        p.controls.updated_ts.FromDatetime(paused_at)
+        return Location.from_proto(p)
+
+    snapshot = _snapshot(1, T0 - timedelta(days=1), T0)
+    snapshot.apply_location(location("New", hds.SCHEDULE_EXECUTION_RUNNING, LATER, T0))
+    merged = snapshot.apply_location(location("Old", hds.SCHEDULE_EXECUTION_PAUSED, T0, LATER))
+    assert (merged.name, merged.schedule_paused) == ("New", True)
+    assert snapshot.locations == [merged]
+
+
+def test_a_finished_software_update_clears_the_pending_one() -> None:
+    """The idle record is empty and undated, under the header date it was created with."""
+    snapshot = _snapshot(1, T0, T0)
+    idle = hds.SoftwareUpdateInfo(header=hds.EntityMetadata(object_id="x"))
+    idle.header.updated_ts.FromDatetime(T0 - timedelta(days=365))
+    snapshot.apply_software_update_info(SoftwareUpdateInfo.from_proto(idle))
+    assert snapshot.software_update_infos[0].target_version == ""
+
+
+def test_schedule_event_edit_dates_the_program() -> None:
+    snapshot = _snapshot(1, T0, T0)
+    p = _system(2, T0, T0).schedule_days[0]
+    p.events.add(start_s=60).updated_ts.FromDatetime(LATER)
+    snapshot.apply_schedule_day(ScheduleDay.from_proto(p))
+    snapshot.apply_schedule_day(ScheduleDay.from_proto(_system(1, T0, T0).schedule_days[0]))
+    assert [e.start_s for e in snapshot.schedule_days[0].events] == [60]
 
 
 async def test_kept_preset_type_decides_whether_a_room_is_away() -> None:

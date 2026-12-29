@@ -50,6 +50,8 @@ def _location(paused: bool, at: int, tz: str = "America/Los_Angeles") -> hds.Loc
     loc.controls.schedule_execution = (
         hds.SCHEDULE_EXECUTION_PAUSED if paused else hds.SCHEDULE_EXECUTION_RUNNING
     )
+    loc.attributes.updated_ts.FromSeconds(at)
+    loc.controls.updated_ts.FromSeconds(at)
     return loc
 
 

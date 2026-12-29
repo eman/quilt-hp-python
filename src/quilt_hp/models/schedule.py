@@ -6,7 +6,13 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from quilt_hp.const import EMPTY_COMFORT_SETTING_ID_SENTINEL, UNKNOWN_SCHEDULE_SORT_ORDER_SENTINEL
-from quilt_hp.models._helpers import enum_or, header_updated_at, unknown_value
+from quilt_hp.models._helpers import (
+    enum_or,
+    header_updated_at,
+    latest_updated_at,
+    present_submsg,
+    unknown_value,
+)
 from quilt_hp.models.enums import HVACMode
 
 _WEEKDAY_NAMES = {
@@ -64,6 +70,8 @@ class ScheduleDay:
     space_id: str
     events: list[ScheduleEvent]
     updated_at: datetime | None = None
+    changed_at: datetime | None = None
+    """The latest date on the program's name or events: when it was last changed."""
 
     @classmethod
     def from_proto(cls, proto: object) -> ScheduleDay:
@@ -91,6 +99,11 @@ class ScheduleDay:
             space_id=proto.relationships.space_id,  # type: ignore[attr-defined]
             events=events,
             updated_at=header_updated_at(proto),
+            changed_at=latest_updated_at(
+                present_submsg(proto, "attributes"),
+                *proto.events,  # type: ignore[attr-defined]
+                *getattr(proto, "led_events", ()),
+            ),
         )
 
 
@@ -123,6 +136,8 @@ class ScheduleWeek:
     space_id: str
     days: list[ScheduleWeekDay]
     updated_at: datetime | None = None
+    changed_at: datetime | None = None
+    """The latest date on any of ``days``: when the week was last changed."""
 
     @classmethod
     def from_proto(cls, proto: object) -> ScheduleWeek:
@@ -136,4 +151,5 @@ class ScheduleWeek:
             space_id=proto.relationships.space_id,  # type: ignore[attr-defined]
             days=days,
             updated_at=header_updated_at(proto),
+            changed_at=latest_updated_at(*proto.days),  # type: ignore[attr-defined]
         )

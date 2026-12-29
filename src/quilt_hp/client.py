@@ -393,7 +393,7 @@ class QuiltClient:
         """Fetch a snapshot, keeping what is newer in ones still in use."""
         started = time.monotonic()
         snapshot = await self._connected().hds.get_system(system_id)
-        snapshot._fetch_started = started
+        snapshot._mark_fetched(started)
         # Looked up after the fetch, so updates that arrived during it count.
         live = [ref for ref in self._live_snapshots.get(system_id, ()) if ref() is not None]
         for ref in live:

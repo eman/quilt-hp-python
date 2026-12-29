@@ -113,6 +113,12 @@ def block_updated_at(proto: object, part: str) -> datetime | None:
     return timestamp_or_none(getattr(present_submsg(proto, part), "updated_ts", None))
 
 
+def latest_updated_at(*blocks: object) -> datetime | None:
+    """The latest ``updated_ts`` among ``blocks``, or None if none has one."""
+    dates = (timestamp_or_none(getattr(block, "updated_ts", None)) for block in blocks)
+    return max((at for at in dates if at is not None), default=None)
+
+
 def reported_recently(updated_at: datetime | None) -> bool:
     """True if a device's last state report is within ``DEVICE_ONLINE_WINDOW``.
 

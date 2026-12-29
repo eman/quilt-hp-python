@@ -32,6 +32,9 @@ class _FakeSnapshot(SimpleNamespace):
     def keep_newer_reports(self, previous: object) -> None:
         pass
 
+    def _mark_fetched(self, started: float) -> None:
+        pass
+
 
 @pytest.mark.asyncio
 async def test_client_error_and_service_wrapper_paths(monkeypatch: pytest.MonkeyPatch) -> None:

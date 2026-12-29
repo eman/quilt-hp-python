@@ -9,8 +9,12 @@
   units and Dials, could stay outdated the same way. (#71)
 
 ### Changed
-- Stream updates to controls, settings and presets are ordered by the date of the block itself, not
-  the header's, using the new `settings_updated_at` and `ComfortSetting.attributes_updated_at`.
+- Stream updates to configuration are ordered by the date of the changed part itself, not the
+  header's. New fields hold these dates: `settings_updated_at` on rooms, indoor units and Dials,
+  `attributes_updated_at` on presets, locations and software updates, `controls_updated_at` on
+  locations, and `changed_at` on schedule days and weeks.
+- A date from a fast clock is never taken to be later than when it was received, also once it has
+  passed.
 - `get_snapshot()` and `keep_newer_reports()` take controls, settings, presets, schedules and other
   configuration from the fetch, except what an update changed after the fetch began. A copy with a
   wrong date is thus corrected by the next fetch. Device reports are compared as before.

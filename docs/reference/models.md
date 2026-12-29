@@ -217,10 +217,12 @@ If updates arrive between `get_snapshot()` returning and you replacing your curr
 `fresh.keep_newer_reports(current)` just before the swap; it follows the same rules.
 
 The `apply_*()` methods compare each part by its own date too: `controls_updated_at`,
-`settings_updated_at` and, for presets, `attributes_updated_at`. An update wins if its date is equal
-or later, and a date in the future counts as now. Schedules, locations and software updates go by
-`updated_at`. The server dates `controls_written_at` and `settings_written_at` are for information
-only: an automatic change, such as a room returning from Away, can bring back an old one.
+`settings_updated_at`, `attributes_updated_at` (presets, locations, software updates) or
+`changed_at` (schedules). An update wins if its date is equal or later, or if either has none. A
+date never counts as later than when the client first received it, so a fast clock can't outrank
+later changes. The server's own dates (`controls_written_at`, `settings_written_at`, `updated_at`
+on presets, schedules, locations and software updates) are for information only: an automatic
+change, such as a room returning from Away, can bring back an old one.
 
 ---
 
@@ -711,6 +713,7 @@ class ScheduleDay:
     space_id: str
     events: list[ScheduleEvent]
     updated_at: datetime | None
+    changed_at: datetime | None              # latest date on its name or events
 ```
 
 #### `ScheduleEvent`
@@ -743,6 +746,7 @@ class ScheduleWeek:
     space_id: str
     days: list[ScheduleWeekDay]
     updated_at: datetime | None
+    changed_at: datetime | None              # latest date on any of its days
 ```
 
 #### `ScheduleWeekDay`
@@ -781,6 +785,8 @@ class Location:
     timezone: str
     schedule_paused: bool
     updated_at: datetime | None
+    attributes_updated_at: datetime | None   # date of the last name or timezone change
+    controls_updated_at: datetime | None     # date of the last schedule pause or resume
 ```
 
 Location metadata embedded in `SystemSnapshot`.
@@ -853,6 +859,7 @@ class SoftwareUpdateInfo:
     total_progress: float
     progress_unit: SoftwareUpdateProgressUnit  # PERCENT, BYTES, SECONDS
     updated_at: datetime | None
+    attributes_updated_at: datetime | None   # None for an idle record
 ```
 
 Firmware/software update record associated with an indoor unit, outdoor unit, controller, or QSM.
