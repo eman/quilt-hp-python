@@ -212,9 +212,10 @@ each of an indoor unit's reports
 snapshot. If updates arrive between `get_snapshot()` returning and you
 replacing your current snapshot, call `fresh.keep_newer_reports(current)` just before the swap.
 Device reports are compared by their own timestamps, and controls and settings by
-`controls_written_at` and `settings_written_at`, which the server sets. Controls go by
-`controls_updated_at` if the server's dates are equal, or if it is over a day later than the
-server's date: an automatic change can bring back an old one.
+`controls_written_at` and `settings_written_at`, and presets by `updated_at`, which the server sets.
+They go by their own date (`controls_updated_at`, `settings_updated_at`, `attributes_updated_at`) if
+the server's dates are equal, or if their own is over a day later than the server's: an automatic
+change can bring back an old server date.
 
 ---
 
@@ -339,6 +340,7 @@ class IndoorUnit:
     created_at: datetime | None  # when the unit was added to the system
     controls_written_at: datetime | None     # server date of the last update with controls
     settings_written_at: datetime | None     # server date of the last update with settings
+    settings_updated_at: datetime | None     # date of the last settings change
     missing_blocks: frozenset[str]           # blocks the message left out (see Space)
     controls_updated_at: datetime | None     # date of the last controls change, by its author's clock
 ```
@@ -582,6 +584,7 @@ class Controller:
     state_empty: bool                        # the server sent an empty state: the Dial is offline
     controls_written_at: datetime | None     # server date of the last update with controls
     settings_written_at: datetime | None     # server date of the last update with settings
+    settings_updated_at: datetime | None     # date of the last settings change
     missing_blocks: frozenset[str]           # blocks the message left out (see Space)
     controls_updated_at: datetime | None     # date of the last controls change, by its author's clock
 ```
@@ -685,7 +688,8 @@ class ComfortSetting:
     louver_fixed_position: float
     fan_speed_mode_raw: int
     fan_speed_percent_raw: float
-    updated_at: datetime | None
+    updated_at: datetime | None              # server date; can go back to an old one
+    attributes_updated_at: datetime | None   # date of the last edit, by its author's clock
 ```
 
 A named HVAC preset. Spaces reference comfort settings by `controls.comfort_setting_id`.

@@ -288,6 +288,52 @@ async def test_future_controls_with_an_old_header_date_do_not_outrank_later_chan
     assert _values(fresh, CONTROLS) == {2}
 
 
+SETTINGS = {name: CONFIG[name] for name in ("room name", "unit name", "dial name", "preset name")}
+
+
+def _edited(n: int, header_at: datetime, at: datetime) -> SystemSnapshot:
+    """Settings and presets changed at ``at``, under a header dated ``header_at``."""
+    p = _system(n, header_at, T0)
+    for kind in (p.spaces, p.indoor_units, p.controllers):
+        kind[0].settings.updated_ts.FromDatetime(at)
+    p.comfort_settings[0].attributes.updated_ts.FromDatetime(at)
+    return SystemSnapshot.from_proto(p)
+
+
+def _apply_settings(target: SystemSnapshot, source: SystemSnapshot) -> None:
+    target.apply_space(source.spaces[0])
+    target.apply_indoor_unit(source.indoor_units[0])
+    target.apply_controller(source.controllers[0])
+    target.apply_comfort_setting(source.comfort_settings[0])
+
+
+async def test_edit_with_an_old_header_date_wins_and_survives_older_copies() -> None:
+    old_header = T0 - timedelta(days=365)
+    edited = _edited(2, old_header, T0 + timedelta(hours=1))
+    fresh = await _refetch(_edited(1, T0, T0), edited)
+    assert _values(fresh, SETTINGS) == {2}
+    streamed = _edited(1, T0, T0)
+    _apply_settings(streamed, edited)
+    assert _values(streamed, SETTINGS) == {2}
+    _apply_settings(streamed, _edited(1, T0, T0))  # a late push
+    assert _values(streamed, SETTINGS) == {2}
+    fresh = await _refetch(streamed, _edited(1, T0, T0))
+    assert _values(fresh, SETTINGS) == {2}
+
+
+async def test_edit_dated_in_the_future_does_not_outrank_later_edits() -> None:
+    ahead = datetime.now(UTC) + timedelta(hours=1)
+    for header_at in (T0, T0 - timedelta(days=365)):
+        fresh = await _refetch(_edited(1, header_at, ahead), _edited(2, T0, LATER))
+        assert _values(fresh, SETTINGS) == {2}
+
+
+async def test_older_settings_with_an_old_header_date_still_lose() -> None:
+    old = _edited(1, T0 - timedelta(days=365), T0 - timedelta(hours=6))
+    fresh = await _refetch(_edited(2, T0, T0), old)
+    assert _values(fresh, SETTINGS) == {2}
+
+
 def test_module_led_can_be_set_to_zero() -> None:
     snapshot = _snapshot(1, T0, T0)
     off = hds.QuiltSmartModule(header=hds.EntityMetadata(object_id="x"))

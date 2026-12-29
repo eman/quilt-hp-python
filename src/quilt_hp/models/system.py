@@ -114,7 +114,10 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "active_comfort_setting_type",
             ),
         ),
-        ("settings_written_at", ("settings_written_at", "settings", "name")),
+        (
+            "settings_written_at",
+            ("settings_written_at", "settings_updated_at", "settings", "name"),
+        ),
     ),
     "indoor_units": (
         # Reported independently: presence, for example, can be hours older or newer than state.
@@ -133,7 +136,7 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             )
         ),
         ("controls_written_at", ("controls_written_at", "controls_updated_at", "controls")),
-        ("settings_written_at", ("settings_written_at", "settings")),
+        ("settings_written_at", ("settings_written_at", "settings_updated_at", "settings")),
     ),
     "outdoor_units": (
         ("state_updated_at", ("state_updated_at", "hvac_state", "unknown_hvac_state")),
@@ -154,7 +157,10 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
                 "unknown_remote_sensor_mode",
             ),
         ),
-        ("settings_written_at", ("settings_written_at", "name", "description")),
+        (
+            "settings_written_at",
+            ("settings_written_at", "settings_updated_at", "name", "description"),
+        ),
     ),
     "quilt_smart_modules": (
         ("sensors.updated_at", ("sensors",)),
@@ -241,6 +247,7 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
         "controls_written_at",
         "controls_updated_at",
         "settings_written_at",
+        "settings_updated_at",
     ),
     "indoor_units": (
         "hvac_inputs",
@@ -259,6 +266,7 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
         "controls_written_at",
         "controls_updated_at",
         "settings_written_at",
+        "settings_updated_at",
     ),
     "outdoor_units": ("performance_data", *_HARDWARE_FIELDS, "port_count", "created_at"),
     "controllers": (
@@ -269,6 +277,7 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
         "controls_written_at",
         "controls_updated_at",
         "settings_written_at",
+        "settings_updated_at",
     ),
     "quilt_smart_modules": (
         "sensors",
@@ -287,9 +296,17 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
 # How far ahead of the local clock a change may be dated and still be believed.
 _CLOCK_TOLERANCE = timedelta(seconds=10)
 
-# Controls dated this much later than their header were not written along with it. A smaller gap
-# can be the wrong clock (or time zone) of whoever set them.
+# A block dated this much later than its header was not written along with it. A smaller gap
+# can be the wrong clock (or time zone) of whoever changed it.
 _HEADER_GAP = timedelta(days=1)
+
+# The date a block carries itself, for each path in ``_DATED_PARTS`` that is a header date.
+# (Only presets have ``attributes_updated_at``; for others ``updated_at`` stands alone.)
+_OWN_DATES = {
+    "controls_written_at": "controls_updated_at",
+    "settings_written_at": "settings_updated_at",
+    "updated_at": "attributes_updated_at",
+}
 
 
 def _date(entity: object, path: str) -> datetime | None:
@@ -309,14 +326,12 @@ def _believable(changed: datetime | None) -> bool:
     return changed is not None and changed <= datetime.now(UTC) + _CLOCK_TOLERANCE
 
 
-def _controls_date(entity: object) -> datetime | None:
-    """When the controls were stored: the server's date, unless it isn't about these controls.
+def _stored_at(written: datetime | None, changed: datetime | None) -> datetime | None:
+    """When a block was stored: its header's date, unless that isn't about this block.
 
     An automatic change, such as a room returning from Away, can bring back a header date from
-    long before. The controls' own date is then the only one that says when they changed.
+    long before. The block's own date is then the only one that says when it changed.
     """
-    written = _date(entity, "controls_written_at")
-    changed = _date(entity, "controls_updated_at")
     if (
         written is not None
         and changed is not None
@@ -327,21 +342,24 @@ def _controls_date(entity: object) -> datetime | None:
     return written
 
 
-def _controls_are_newer(previous: object, current: object) -> bool:
-    """True if ``previous`` has the later controls.
+def _is_newer_part(path: str, previous: object, current: object) -> bool:
+    """True if ``previous`` has the later version of the part dated by ``path``.
 
-    The server's date decides when it differs (see ``_controls_date``). Automatic changes may
-    not advance it, so for equal dates the controls' own date decides, unless it lies in the
+    A header date decides when it differs (see ``_stored_at``). Automatic changes may not
+    advance it, so for equal dates the block's own date decides, unless it lies in the
     future: it would then outrank every later change.
     """
-    before, now = _date(previous, "controls_written_at"), _date(current, "controls_written_at")
+    before, now = _date(previous, path), _date(current, path)
+    own = _OWN_DATES.get(path)
+    if own is None:
+        return _is_newer(before, now)
+    changed_before, changed_now = _date(previous, own), _date(current, own)
     if before != now:
-        return _is_newer(_controls_date(previous), _controls_date(current))
-    changed = _date(previous, "controls_updated_at")
+        return _is_newer(_stored_at(before, changed_before), _stored_at(now, changed_now))
     return (
         before is not None
-        and _is_newer(changed, _date(current, "controls_updated_at"))
-        and _believable(changed)
+        and _is_newer(changed_before, changed_now)
+        and _believable(changed_before)
     )
 
 
@@ -352,11 +370,7 @@ def _newer_parts(kind: str, previous: object, current: object) -> dict[str, Any]
     """
     kept: dict[str, Any] = {}
     for path, names in _DATED_PARTS[kind]:
-        if path == "controls_written_at":
-            newer = _controls_are_newer(previous, current)
-        else:
-            newer = _is_newer(_date(previous, path), _date(current, path))
-        if newer:
+        if _is_newer_part(path, previous, current):
             every = (f.name for f in fields(cast("Any", previous)) if f.init)
             kept.update({name: getattr(previous, name) for name in names or every})
     return kept
@@ -572,9 +586,10 @@ class SystemSnapshot:
         Pass the snapshot that is current *after* the fetch, so updates that arrived during
         it count. Each device report (state, presence, occupancy, …) is compared by its own
         timestamp. Controls and settings are compared by ``controls_written_at`` and
-        ``settings_written_at``, which the server sets. Controls go by ``controls_updated_at``
-        if the server's dates are equal, or if it is over a day later than the server's date.
-        The set of devices always comes from this snapshot, as does a device it reports with no
+        ``settings_written_at``, and presets by ``updated_at``, which the server sets. They go
+        by their own date (``controls_updated_at``, ``settings_updated_at``,
+        ``attributes_updated_at``) if the server's dates are equal, or if their own is over a
+        day later than the server's. The set of devices always comes from this snapshot, as does a device it reports with no
         state (offline).
         """
         if previous is self:

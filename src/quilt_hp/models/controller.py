@@ -9,7 +9,7 @@ from typing import Any, cast
 from google.protobuf.message import Message
 
 from quilt_hp.models._helpers import (
-    controls_updated_at,
+    block_updated_at,
     enum_or,
     local_comms_last_session_change,
     lookup_hardware,
@@ -132,6 +132,8 @@ class Controller:
     """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
     settings_written_at: datetime | None = None
     """``header.updated_ts`` of the last update with settings."""
+    settings_updated_at: datetime | None = None
+    """``settings.updated_ts``: the date of the last settings change."""
     unknown_remote_sensor_mode: int = (
         0  # wire value of remote_sensor_mode if not known here, else 0
     )
@@ -258,7 +260,8 @@ class Controller:
             created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
             controls_written_at=written_at(p, "controls"),
             settings_written_at=written_at(p, "settings"),
-            controls_updated_at=controls_updated_at(p),
+            settings_updated_at=block_updated_at(p, "settings"),
+            controls_updated_at=block_updated_at(p, "controls"),
             raw_thermistor_c=st.sht4x_temperature_c if st is not None else None,
             pcb_temperature_a_c=st.encoder_temperature_c if st is not None else None,
             pcb_temperature_b_c=st.soc_temperature_c if st is not None else None,

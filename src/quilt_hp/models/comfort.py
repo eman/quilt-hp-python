@@ -12,7 +12,7 @@ from quilt_hp.const import (
     UNSPECIFIED_COOL_SETPOINT_SENTINEL_C,
     UNSPECIFIED_HEAT_SETPOINT_SENTINEL_C,
 )
-from quilt_hp.models._helpers import enum_or, header_updated_at, unknown_value
+from quilt_hp.models._helpers import block_updated_at, enum_or, header_updated_at, unknown_value
 from quilt_hp.models.enums import (
     ComfortSettingType,
     FanSpeed,
@@ -48,6 +48,9 @@ class ComfortSetting:
     unknown_hvac_mode: int = 0  # wire value of hvac_mode if not known here, else 0
     unknown_louver_mode: int = 0  # wire value of louver_mode if not known here, else 0
     updated_at: datetime | None = None
+    """``header.updated_ts``. An automatic change can bring back an old one."""
+    attributes_updated_at: datetime | None = None
+    """``attributes.updated_ts``: set by whoever edited the preset, so it depends on their clock."""
 
     @property
     def has_standby_sentinel_setpoints(self) -> bool:
@@ -97,6 +100,7 @@ class ComfortSetting:
             unknown_hvac_mode=unknown_value(HVACMode, a.hvac_mode),
             unknown_louver_mode=unknown_value(LouverMode, a.louver_mode),
             updated_at=header_updated_at(proto),
+            attributes_updated_at=block_updated_at(proto, "attributes"),
             fan_speed_mode_raw=a.fan_speed_mode,
             fan_speed_percent_raw=a.fan_speed_percent,
             louver_mode=enum_or(LouverMode, a.louver_mode, LouverMode.UNSPECIFIED)

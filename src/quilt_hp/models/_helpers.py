@@ -108,9 +108,9 @@ def header_updated_at(proto: object) -> datetime | None:
     return timestamp_or_none(getattr(getattr(proto, "header", None), "updated_ts", None))
 
 
-def controls_updated_at(proto: object) -> datetime | None:
-    """``controls.updated_ts``, or None when the controls are absent."""
-    return timestamp_or_none(getattr(present_submsg(proto, "controls"), "updated_ts", None))
+def block_updated_at(proto: object, part: str) -> datetime | None:
+    """``updated_ts`` of the block ``part`` itself, or None when it is absent."""
+    return timestamp_or_none(getattr(present_submsg(proto, part), "updated_ts", None))
 
 
 def reported_recently(updated_at: datetime | None) -> bool:

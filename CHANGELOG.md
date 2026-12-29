@@ -7,6 +7,9 @@
   the new controls with a header date from long before, so every later update and fetch looked older
   than the Away copy and was ignored. Controls dated over a day after their header now go by their
   own date. (#71)
+- **Edited presets, and names and other settings of rooms, indoor units and Dials, no longer stay
+  outdated for the same reason.** They are ordered the same way, by the new
+  `ComfortSetting.attributes_updated_at` and `settings_updated_at`.
 
 ## [0.7.6] - 2026-12-19
 

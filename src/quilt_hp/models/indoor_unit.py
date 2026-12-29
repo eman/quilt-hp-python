@@ -11,6 +11,7 @@ from quilt_hp.const import (
     LOUVER_FIXED_POSITION_SENTINEL,
 )
 from quilt_hp.models._helpers import (
+    block_updated_at,
     enum_or,
     filled_controls,
     header_updated_at,
@@ -384,6 +385,8 @@ class IndoorUnit:
     """``controls.updated_ts``: set by whoever made the change, so it depends on their clock."""
     settings_written_at: datetime | None = None
     """``header.updated_ts`` of the last update with settings."""
+    settings_updated_at: datetime | None = None
+    """``settings.updated_ts``: the date of the last settings change."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``settings``, ``controls``, ``state``, ``relationships``.
@@ -772,6 +775,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
         created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
         controls_written_at=header_updated_at(p) if controls is not None else None,
         settings_written_at=written_at(p, "settings"),
+        settings_updated_at=block_updated_at(p, "settings"),
         controls_updated_at=timestamp_or_none(getattr(controls, "updated_ts", None)),
         missing_blocks=missing_blocks(p, "settings", "state", "relationships")
         | ({"controls"} if controls is None else frozenset()),

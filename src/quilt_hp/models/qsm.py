@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import Any, cast
 
 from quilt_hp.models._helpers import (
-    controls_updated_at,
+    block_updated_at,
     enum_or,
     local_comms_last_session_change,
     missing_blocks,
@@ -213,7 +213,7 @@ class QuiltSmartModule:
             id=p.header.object_id,
             created_at=timestamp_or_none(getattr(p.header, "created_ts", None)),
             controls_written_at=written_at(p, "controls"),
-            controls_updated_at=controls_updated_at(p),
+            controls_updated_at=block_updated_at(p, "controls"),
             system_id=p.header.system_id,
             led_color_code=c.led_color_code if c is not None else 0,
             sensors=sensors,
