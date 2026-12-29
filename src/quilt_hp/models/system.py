@@ -345,9 +345,10 @@ def _stored_at(written: datetime | None, changed: datetime | None) -> datetime |
 def _is_newer_part(path: str, previous: object, current: object) -> bool:
     """True if ``previous`` has the later version of the part dated by ``path``.
 
-    A header date decides when it differs (see ``_stored_at``). Automatic changes may not
-    advance it, so for equal dates the block's own date decides, unless it lies in the
-    future: it would then outrank every later change.
+    A header date decides when it differs, unless it isn't about its block (see ``_stored_at``)
+    and the blocks' own dates don't confirm the order. Automatic changes may not
+    advance the header date, so for equal ones the block's own date decides, unless it lies in
+    the future: it would then outrank every later change.
     """
     before, now = _date(previous, path), _date(current, path)
     own = _OWN_DATES.get(path)
@@ -355,6 +356,14 @@ def _is_newer_part(path: str, previous: object, current: object) -> bool:
         return _is_newer(before, now)
     changed_before, changed_now = _date(previous, own), _date(current, own)
     if before != now:
+        newer = _is_newer(before, now)
+        own_dates_agree = (
+            _is_newer(changed_before, changed_now)
+            if newer
+            else _is_newer(changed_now, changed_before)
+        )
+        if own_dates_agree:
+            return newer
         return _is_newer(_stored_at(before, changed_before), _stored_at(now, changed_now))
     return (
         before is not None
@@ -588,9 +597,9 @@ class SystemSnapshot:
         timestamp. Controls and settings are compared by ``controls_written_at`` and
         ``settings_written_at``, and presets by ``updated_at``, which the server sets. They go
         by their own date (``controls_updated_at``, ``settings_updated_at``,
-        ``attributes_updated_at``) if the server's dates are equal, or if their own is over a
-        day later than the server's. The set of devices always comes from this snapshot, as does a device it reports with no
-        state (offline).
+        ``attributes_updated_at``) if the server's dates are equal, or if the two orders differ
+        and their own is over a day later than the server's. The set of devices always comes
+        from this snapshot, as does a device it reports with no state (offline).
         """
         if previous is self:
             return

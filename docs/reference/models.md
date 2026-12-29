@@ -214,8 +214,8 @@ replacing your current snapshot, call `fresh.keep_newer_reports(current)` just b
 Device reports are compared by their own timestamps, and controls and settings by
 `controls_written_at` and `settings_written_at`, and presets by `updated_at`, which the server sets.
 They go by their own date (`controls_updated_at`, `settings_updated_at`, `attributes_updated_at`) if
-the server's dates are equal, or if their own is over a day later than the server's: an automatic
-change can bring back an old server date.
+the server's dates are equal, or if the two orders differ and their own is over a day later than the
+server's: an automatic change can bring back an old server date.
 
 ---
 

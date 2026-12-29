@@ -288,6 +288,26 @@ async def test_future_controls_with_an_old_header_date_do_not_outrank_later_chan
     assert _values(fresh, CONTROLS) == {2}
 
 
+async def test_dates_that_both_advance_decide_whatever_the_gap() -> None:
+    """Only the older copy's header is over a day behind its controls."""
+
+    def controls(n: int, header_at: datetime, at: datetime) -> SystemSnapshot:
+        p = _system(n, header_at, T0)
+        for kind in (p.spaces, p.indoor_units, p.controllers, p.quilt_smart_modules):
+            kind[0].controls.updated_ts.FromDatetime(at)
+        return SystemSnapshot.from_proto(p)
+
+    older = controls(1, T0 - timedelta(days=2), T0)
+    newer = controls(2, T0 - timedelta(hours=1), T0 + timedelta(minutes=1))
+    assert _values(await _refetch(older, newer), CONTROLS) == {2}
+    assert _values(await _refetch(newer, older), CONTROLS) == {2}
+    streamed = controls(1, T0 - timedelta(days=2), T0)
+    _apply_all(streamed, newer)
+    assert _values(streamed, CONTROLS) == {2}
+    _apply_all(streamed, older)
+    assert _values(streamed, CONTROLS) == {2}
+
+
 SETTINGS = {name: CONFIG[name] for name in ("room name", "unit name", "dial name", "preset name")}
 
 
@@ -319,6 +339,11 @@ async def test_edit_with_an_old_header_date_wins_and_survives_older_copies() -> 
     assert _values(streamed, SETTINGS) == {2}
     fresh = await _refetch(streamed, _edited(1, T0, T0))
     assert _values(fresh, SETTINGS) == {2}
+
+
+async def test_edit_with_an_old_header_date_replaces_a_copy_without_its_own_date() -> None:
+    edited = _edited(2, T0 - timedelta(days=365), T0 + timedelta(hours=1))
+    assert _values(await _refetch(_snapshot(1, T0, T0), edited), SETTINGS) == {2}
 
 
 async def test_edit_dated_in_the_future_does_not_outrank_later_edits() -> None:
