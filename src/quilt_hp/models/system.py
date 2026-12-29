@@ -296,6 +296,15 @@ _CONFIG_BLOCKS = {
 # Dates that lay in the future when we first got them, and when that was, by path.
 type _Received = Mapping[str, Mapping[datetime, datetime]]
 
+# Fields that hold when we got a report with such a date, and the path to that date.
+_RECEIPT_FIELDS = {
+    "indoor_units": {
+        "state_received_at": "state.updated_at",
+        "test_state_received_at": "test_state.updated_at",
+    },
+    "controllers": {"state_received_at": "state_updated_at"},
+}
+
 # How many such dates to remember for each part: enough for copies that arrive late or twice.
 _MAX_RECEIVED = 16
 
@@ -681,12 +690,14 @@ class SystemSnapshot:
                 self._remember_received((attr, entity.id, path), date, received_at or now)
 
     def _note_state_receipt(self, attr: str, entity: Any) -> None:
-        """Tell a unit or Dial when we got its state, if that is dated later: see ``is_online``."""
-        path = {"indoor_units": "state.updated_at", "controllers": "state_updated_at"}.get(attr)
-        if path is not None:
+        """Tell a unit or Dial when we got its state, if that is dated later: see ``is_online``.
+
+        And a unit's ``test_state``: see ``effective_test_mode``.
+        """
+        for name, path in _RECEIPT_FIELDS.get(attr, {}).items():
             dates = self._received.get((attr, entity.id, path), {})
             date = _date(entity, path)
-            entity.state_received_at = dates.get(date) if date is not None else None
+            setattr(entity, name, dates.get(date) if date is not None else None)
 
     def _note_changes(self, attr: str, update: object, kept: dict[str, Any]) -> None:
         """Record when the configuration in ``update`` arrived, except what was ``kept`` instead."""

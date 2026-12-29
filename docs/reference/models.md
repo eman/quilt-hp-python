@@ -471,7 +471,8 @@ class IndoorUnitTestState:
 
 `idu.dew_point_c` is the inlet dew point, or `None` when the climate reading is absent or flagged
 invalid; the unit updates it every few seconds. `idu.effective_test_mode` is
-the mode from whichever of `test_state` and `state` was updated more recently (the server reports
+the mode from whichever of `test_state` and `state` was updated more recently (a date from a fast
+clock counts as when the snapshot got it: `state_received_at`, `test_state_received_at`; the server reports
 it in both, and a snapshot merged from sparse diffs can hold a stale copy of either); a source
 reporting `UNSPECIFIED` is ignored. `idu.is_under_test` is `True` while that mode is anything but `INACTIVE` (health
 check, commissioning or another test), during which the unit's behaviour is driven by the test

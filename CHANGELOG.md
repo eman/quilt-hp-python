@@ -9,7 +9,8 @@
   units and Dials, could stay outdated the same way. (#71)
 - **A device whose clock is fast no longer freezes its own readings.** A report dated in the future
   outranked every later one, also after a refetch, until that date had passed. The device now also
-  goes offline on time when it stops reporting (`state_received_at`).
+  goes offline on time when it stops reporting (`state_received_at`), and an indoor unit no longer
+  stays under test after its self-test has ended (`test_state_received_at`).
 - Changes made through the library are dated to the fraction of a second. Dated in whole seconds,
   one could lose to another change made just before it.
 

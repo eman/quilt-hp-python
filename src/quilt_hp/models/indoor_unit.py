@@ -390,6 +390,8 @@ class IndoorUnit:
     state_received_at: datetime | None = field(default=None, compare=False, repr=False)
     """When the snapshot first got the current state, if the state is dated later than that (the
     device's clock is fast). ``is_online`` then goes by this."""
+    test_state_received_at: datetime | None = field(default=None, compare=False, repr=False)
+    """The same for ``test_state``. ``effective_test_mode`` goes by both."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``settings``, ``controls``, ``state``, ``relationships``.
@@ -408,7 +410,8 @@ class IndoorUnit:
 
         The server reports the mode in both places, and a snapshot merged from sparse stream
         diffs can hold an older copy of one of them, so the more recently updated source wins.
-        A source that reports UNSPECIFIED (absent) is ignored.
+        A source that reports UNSPECIFIED (absent) is ignored. A date from a fast clock counts as
+        when the snapshot got it.
         """
         ts = self.test_state
         ts_mode = ts.test_mode if ts is not None else IndoorUnitTestMode.UNSPECIFIED
@@ -419,9 +422,12 @@ class IndoorUnit:
             return ts_mode
         ts_at = ts.updated_at if ts is not None else None
         st_at = self.state.updated_at
-        if ts_at is not None and st_at is not None and st_at > ts_at:
-            return st_mode
-        return ts_mode
+        if ts_at is None or st_at is None:
+            return ts_mode
+        # Their own dates decide between two that came together.
+        state_at = (self.state_received_at or st_at, st_at)
+        test_at = (self.test_state_received_at or ts_at, ts_at)
+        return st_mode if state_at > test_at else ts_mode
 
     @property
     def is_under_test(self) -> bool:

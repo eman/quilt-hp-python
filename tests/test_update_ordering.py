@@ -15,6 +15,7 @@ from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp.client import QuiltClient
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import ComfortSettingType, WifiConnectionState
+from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.qsm import QuiltSmartModule
 from quilt_hp.models.schedule import ScheduleDay
 from quilt_hp.models.software_update import SoftwareUpdateInfo
@@ -595,6 +596,30 @@ async def test_device_with_a_fast_clock_goes_offline_when_it_stops_reporting() -
         assert online(streamed) == online(fetched) == online(again) == {False}
         _apply_all(streamed, _snapshot(1, T0, T0 + DAY + timedelta(minutes=12)))
         assert online(streamed) == {True}
+
+
+def test_self_test_dated_in_the_future_does_not_outlast_the_state() -> None:
+    def unit(at: datetime, state: int, test: int | None = None) -> IndoorUnit:
+        p = hds.IndoorUnit(header=hds.EntityMetadata(object_id="x"))
+        p.state.test_mode = state  # type: ignore[assignment]
+        p.state.updated_ts.FromDatetime(at)
+        if test is not None:
+            p.test_state.test_mode = test  # type: ignore[assignment]
+            p.test_state.updated_ts.FromDatetime(at - timedelta(seconds=1))
+        return IndoorUnit.from_proto(p)
+
+    running = hds.INDOOR_UNIT_TEST_MODE_HEALTH_CHECK
+    done = hds.INDOOR_UNIT_TEST_MODE_INACTIVE
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(1, T0 - DAY, T0 - DAY)
+        assert current.apply_indoor_unit(unit(T0 + DAY, running, running)).is_under_test
+        clock.move_to(T0 + timedelta(minutes=5))
+        merged = current.apply_indoor_unit(unit(T0 + timedelta(minutes=5), done))
+        assert merged.test_state is not None  # kept
+        assert not merged.is_under_test
+        # Two that came together still go by their own dates.
+        together = unit(T0 + 2 * DAY, done, running)
+        assert not current.apply_indoor_unit(together).is_under_test
 
 
 def test_a_write_beats_a_change_made_earlier_in_the_same_second() -> None:
