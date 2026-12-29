@@ -669,7 +669,11 @@ class SystemSnapshot:
     def _note_future_dates(
         self, attr: str, entity: Any, received_at: datetime | None = None
     ) -> None:
-        """Remember when we got dates that still lie in the future (``received_at``, or now)."""
+        """Remember when we got dates that still lie in the future (``received_at``, or now).
+
+        A date between the start of a fetch and now isn't one: the fetch can include a report made
+        while it ran, which must beat an earlier one that was streamed meanwhile.
+        """
         now = datetime.now(UTC)
         for path, _ in _DATED_PARTS.get(attr, ()):
             date = _date(entity, path)

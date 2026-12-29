@@ -566,6 +566,21 @@ async def test_report_dated_in_the_future_does_not_block_later_ones() -> None:
         assert _values(current, REPORTS) == {2}
 
 
+def test_a_report_made_during_a_fetch_keeps_its_date() -> None:
+    """It may be right, so it isn't taken back to when the fetch began."""
+    with time_machine.travel(T0 + timedelta(seconds=5), tick=False):
+        started = time.monotonic() - 5  # at T0; time_machine leaves this clock alone
+        held = _snapshot(1, T0 - DAY, T0 - DAY)
+        held._mark_fetched(started - 60)
+        _apply_all(held, _snapshot(1, T0 - DAY, T0 + timedelta(seconds=3)))
+        fetched = _snapshot(2, T0 - DAY, T0 + timedelta(seconds=4))
+        fetched._mark_fetched(started)
+        fetched.keep_newer_reports(held)
+        assert _values(fetched, REPORTS) == {2}
+        _apply_all(fetched, _snapshot(1, T0 - DAY, T0 + timedelta(seconds=3)))  # a late push
+        assert _values(fetched, REPORTS) == {2}
+
+
 async def test_device_with_a_fast_clock_goes_offline_when_it_stops_reporting() -> None:
     def online(s: SystemSnapshot) -> set[bool]:
         return {s.indoor_units[0].is_online, s.controllers[0].is_online}
