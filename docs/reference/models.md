@@ -221,7 +221,9 @@ If updates arrive between `get_snapshot()` returning and you replacing your curr
 For rooms, devices and sensors, the `apply_*()` methods compare each part by its own date too:
 `controls_updated_at`, `settings_updated_at` or the report's `updated_at`. An update wins if its date
 is equal or later, or if either has none. A date never counts as later than when the client first
-received it, so a fast clock can't outrank later changes or reports. Presets, schedule days and
+received it, so a fast clock can't outrank later changes or reports. (Two reports with future dates
+received within a minute of each other go by their own dates, as either may have been sent first.)
+Presets, schedule days and
 weeks, locations and software updates are replaced by whichever update arrives last, whatever its
 date. The server's own dates (`controls_written_at`, `settings_written_at`, `updated_at`
 on presets, schedules, locations and software updates) are for information only: an automatic

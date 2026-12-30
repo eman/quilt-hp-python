@@ -296,6 +296,11 @@ _CONFIG_BLOCKS = {
 # Dates that lay in the future when we first got them, and when that was, by path.
 type _Received = Mapping[str, Mapping[datetime, datetime]]
 
+# How far apart we can get two reports that crossed, one fetched while the other was streamed. A
+# fetch takes less, and it is short enough that a device whose clock was set back isn't ignored
+# for long.
+_MAX_CROSSING = timedelta(seconds=60)
+
 # Fields that hold when we got a report with such a date, and the path to that date.
 _RECEIPT_FIELDS = {
     "indoor_units": {
@@ -336,6 +341,11 @@ def _believable_date(entity: object, path: str, received: _Received) -> datetime
     return date if date <= datetime.now(UTC) else None
 
 
+def _crossed(a: datetime | None, b: datetime | None) -> bool:
+    """True if we got these so close together that either may have been sent first."""
+    return a is not None and b is not None and abs(a - b) <= _MAX_CROSSING
+
+
 def _newer_parts(
     kind: str,
     previous: object,
@@ -348,6 +358,9 @@ def _newer_parts(
     """The parts of ``previous`` with a later date than in ``current``, but not those in ``skip``.
 
     A part without a date on either side is never kept: an absent state means offline.
+
+    If two reports with future dates crossed, when we got them doesn't tell their order. Their own
+    dates do, though wrong, since both come from the same device.
     """
     kept: dict[str, Any] = {}
     for path, names in _DATED_PARTS.get(kind, ()):
@@ -355,6 +368,10 @@ def _newer_parts(
             continue
         before = _believable_date(previous, path, previous_received)
         now = _believable_date(current, path, received)
+        dates = _date(previous, path), _date(current, path)
+        both_wrong = before != dates[0] and now != dates[1]
+        if path not in _CONFIG_BLOCKS and both_wrong and _crossed(before, now):
+            before, now = dates
         if _is_newer(before, now):
             kept.update({name: getattr(previous, name) for name in names})
     return kept

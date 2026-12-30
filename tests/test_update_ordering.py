@@ -567,6 +567,52 @@ async def test_report_dated_in_the_future_does_not_block_later_ones() -> None:
         assert _values(current, REPORTS) == {2}
 
 
+@pytest.mark.parametrize("fetched_is_newer", [True, False])
+@pytest.mark.parametrize("held_began", [None, -1, 1])
+def test_reports_from_a_fast_clock_that_cross_go_by_their_dates(
+    held_began: int | None, fetched_is_newer: bool
+) -> None:
+    """One is fetched while the other arrives, so when we got them doesn't tell their order."""
+    ahead = T0 + timedelta(hours=1)
+    newer, older = _snapshot(2, T0, ahead + timedelta(seconds=4)), _snapshot(1, T0, ahead)
+    fetched, other = (newer, older) if fetched_is_newer else (older, newer)
+    with time_machine.travel(T0 + timedelta(seconds=3), tick=False) as clock:
+        started = time.monotonic() - 3  # at T0; time_machine leaves this clock alone
+        if held_began is None:  # streamed
+            held = _snapshot(1, T0 - DAY, T0 - DAY)
+            held._mark_fetched(started - 60)
+            _apply_all(held, other)
+        else:
+            held = other
+            held._mark_fetched(started + held_began)
+        clock.move_to(T0 + timedelta(seconds=5))
+        fetched._mark_fetched(started - 2)
+        fetched.keep_newer_reports(held)
+        assert _values(fetched, REPORTS) == {2}
+        clock.move_to(T0 + timedelta(seconds=6))
+        _apply_all(fetched, _snapshot(2, T0, ahead + timedelta(seconds=4)))  # pushed as well
+        assert _values(fetched, REPORTS) == {2}
+
+
+def test_a_fast_clock_that_is_set_back_does_not_block_reports_for_long() -> None:
+    """From a day fast to an hour fast, so both dates still lie in the future."""
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(1, T0 - DAY, T0 - DAY)
+        _apply_all(current, _snapshot(1, T0, T0 + DAY))
+        clock.move_to(T0 + timedelta(seconds=61))
+        _apply_all(current, _snapshot(2, T0, T0 + timedelta(hours=1, seconds=61)))
+        assert _values(current, REPORTS) == {2}
+
+
+def test_a_corrected_clock_does_not_block_reports() -> None:
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(1, T0 - DAY, T0 - DAY)
+        _apply_all(current, _snapshot(1, T0, T0 + DAY))
+        clock.move_to(T0 + timedelta(seconds=5))
+        _apply_all(current, _snapshot(2, T0, T0 + timedelta(seconds=4)))
+        assert _values(current, REPORTS) == {2}
+
+
 def test_a_report_made_during_a_fetch_keeps_its_date() -> None:
     """It may be right, so it isn't taken back to when the fetch began."""
     with time_machine.travel(T0 + timedelta(seconds=5), tick=False):
