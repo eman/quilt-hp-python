@@ -24,8 +24,12 @@ from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import HVACMode
 from quilt_hp.models.space import Space
 from quilt_hp.models.system import SystemSnapshot
-from quilt_hp.services.streaming import NotifierStream, _coalesce
+from quilt_hp.services.streaming import NotifierStream, _coalesce, _hold
 from quilt_hp.tokens import CachedTokens
+
+
+def _merge(kind: str, older: object, newer: object) -> Any:
+    return _coalesce(kind, _hold(kind, older), newer)
 
 
 def _space(**controls: Any) -> hds.Space:
@@ -305,7 +309,7 @@ def test_coalesce_keeps_each_blocks_own_date() -> None:
     )
     state = _dated(_space(), 200)
     state.state.ambient_temperature_c = 22.5
-    merged = _coalesce("space", Space.from_proto(controls), Space.from_proto(state))
+    merged = _merge("space", Space.from_proto(controls), Space.from_proto(state))
     assert merged.controls.hvac_mode == HVACMode.COOL
     assert merged.controls_written_at == Space.from_proto(controls).controls_written_at
     assert merged.state.ambient_temperature_c == 22.5
@@ -316,7 +320,7 @@ def test_coalesce_an_older_block_arriving_late_does_not_win() -> None:
     older = _dated(_space(hvac_mode=hds.HVAC_MODE_HEAT), 250)  # the header's date doesn't count
     newer.controls.updated_ts.FromNanoseconds(200_000_000_000)
     older.controls.updated_ts.FromNanoseconds(150_000_000_000)
-    merged = _coalesce("space", Space.from_proto(newer), Space.from_proto(older))
+    merged = _merge("space", Space.from_proto(newer), Space.from_proto(older))
     assert merged.controls.hvac_mode == HVACMode.COOL
 
 
@@ -326,7 +330,7 @@ def test_coalesce_block_reset_to_defaults_wins() -> None:
     older.state.updated_ts.FromNanoseconds(1_000_500_000_000)  # 1000.5 s
     newer = _space()
     newer.state.updated_ts.FromSeconds(1001)  # ambient reset to its default, 0
-    merged = _coalesce("space", Space.from_proto(older), Space.from_proto(newer))
+    merged = _merge("space", Space.from_proto(older), Space.from_proto(newer))
     assert merged.state.ambient_temperature_c == 0.0
     assert merged.state.updated_at == Space.from_proto(newer).state.updated_at
 
@@ -339,7 +343,7 @@ def test_coalesce_keeps_an_offline_dials_empty_state() -> None:
     newer = hds.Controller()
     newer.header.object_id = "c1"
     newer.state.SetInParent()  # an offline Dial: state present but empty
-    merged = _coalesce("controller", Controller.from_proto(older), Controller.from_proto(newer))
+    merged = _merge("controller", Controller.from_proto(older), Controller.from_proto(newer))
     assert merged.state_empty
 
 
@@ -362,7 +366,7 @@ def test_offline_dial_stays_offline_when_debounced_with_a_stateless_diff() -> No
     offline = Controller.from_proto(_ctrl(200, empty_state=True))
     renamed = _ctrl(201)
     renamed.settings.name = "Dial"
-    merged = _coalesce("controller", offline, Controller.from_proto(renamed))
+    merged = _merge("controller", offline, Controller.from_proto(renamed))
     assert merged.state_empty
 
     one_by_one = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
@@ -391,9 +395,7 @@ def test_debounced_qsm_keeps_the_older_updates_blocks() -> None:
     sensors.header.object_id = "q1"
     sensors.header.updated_ts.FromSeconds(101)
     sensors.state.als_illuminance_raw = 42
-    merged = _coalesce(
-        "qsm", QuiltSmartModule.from_proto(wifi), QuiltSmartModule.from_proto(sensors)
-    )
+    merged = _merge("qsm", QuiltSmartModule.from_proto(wifi), QuiltSmartModule.from_proto(sensors))
     assert merged.hosted_wifi is not None
     assert merged.hosted_wifi.ssid == "home"
 

@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace as _ns
 from unittest.mock import MagicMock, patch
 
 import pytest
+import time_machine
 
+from quilt_hp._proto import quilt_hds_pb2 as hds
+from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.services.streaming import NotifierStream, StreamEvent
 
 
@@ -97,3 +101,34 @@ async def test_debounce_dispatches_final_value_after_quiet_period() -> None:
 
     await asyncio.sleep(0.04)
     assert seen == [69]
+
+
+@pytest.mark.parametrize(
+    ("first_ahead_s", "second_ahead_s", "expected"),
+    [
+        (3604, 3600, 1),  # both an hour fast, the older one late
+        (3600, 3604, 2),
+        (86400, 0, 2),  # the clock was corrected in between
+    ],
+)
+async def test_debounced_reports_from_a_fast_clock_are_ordered(
+    first_ahead_s: int, second_ahead_s: int, expected: int
+) -> None:
+    def report(ambient: int, at: datetime) -> hds.IndoorUnit:
+        idu = hds.IndoorUnit(header=hds.EntityMetadata(object_id="idu-1"))
+        idu.state.ambient_temperature_c = ambient
+        idu.state.updated_ts.FromDatetime(at)
+        return idu
+
+    start = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    stream = _make_stream(debounce_s=0.02)
+    seen: list[float | None] = []
+    stream.on_indoor_unit_update(lambda idu: seen.append(idu.state.ambient_temperature_c))
+    with time_machine.travel(start, tick=False) as clock:
+        first = IndoorUnit.from_proto(report(1, start + timedelta(seconds=first_ahead_s)))
+        await stream._dispatch_update("indoor_unit", first)
+        clock.move_to(start + timedelta(seconds=2))
+        at = start + timedelta(seconds=1 + second_ahead_s)
+        await stream._dispatch_update("indoor_unit", IndoorUnit.from_proto(report(2, at)))
+        await asyncio.sleep(0.05)
+    assert seen == [expected]
