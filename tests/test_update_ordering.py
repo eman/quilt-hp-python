@@ -484,6 +484,24 @@ def test_remembered_future_dates_are_limited() -> None:
     assert max(len(dates) for dates in current._received.values()) == 16
 
 
+def test_the_date_in_use_is_remembered_beyond_the_limit() -> None:
+    """Or a device that stops reporting would look online until that date."""
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(2, T0 - DAY, T0 - DAY)
+        _apply_all(current, _snapshot(1, T0, T0 + DAY))
+        for second in range(1, 41):  # its clock was set back, but is still an hour fast
+            clock.move_to(T0 + timedelta(seconds=second))
+            _apply_all(current, _snapshot(2, T0, T0 + timedelta(hours=1, seconds=second)))
+        fresh = _snapshot(1, T0, T0 + DAY)
+        fresh.keep_newer_reports(current)
+        assert max(len(dates) for dates in current._received.values()) == 16
+        clock.move_to(T0 + timedelta(minutes=12))
+        for snapshot in (current, fresh):
+            assert _values(snapshot, REPORTS) == {1}
+            assert not snapshot.indoor_units[0].is_online
+            assert not snapshot.controllers[0].is_online
+
+
 def test_a_held_future_date_does_not_block_a_correctly_dated_update() -> None:
     with time_machine.travel(T0, tick=False) as clock:
         current = _snapshot(2, T0 - timedelta(hours=1), T0)

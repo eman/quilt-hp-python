@@ -632,8 +632,9 @@ class SystemSnapshot:
                 )
                 theirs = previous._received_dates(kind, entity.id)
                 for path, dates in theirs.items():
+                    in_use = (_date(old[entity.id], path), _date(entity, path))
                     for date, received_at in dates.items():
-                        self._remember_received((kind, entity.id, path), date, received_at)
+                        self._remember_received((kind, entity.id, path), date, received_at, in_use)
                 newer = _newer_parts(
                     kind,
                     old[entity.id],
@@ -677,12 +678,17 @@ class SystemSnapshot:
                 self._note_state_receipt(kind, entity)
 
     def _remember_received(
-        self, key: tuple[str, str, str], date: datetime, received_at: datetime
+        self,
+        key: tuple[str, str, str],
+        date: datetime,
+        received_at: datetime,
+        in_use: tuple[datetime | None, ...],
     ) -> None:
+        """Note when we got ``date``; forget the oldest beyond the limit, but none ``in_use``."""
         dates = self._received.setdefault(key, {})
         dates[date] = min(received_at, dates.get(date, received_at))
         if len(dates) > _MAX_RECEIVED:
-            del dates[min(dates, key=lambda d: dates[d])]
+            del dates[min(dates.keys() - set(in_use), key=lambda d: dates[d])]
 
     def _received_dates(self, attr: str, entity_id: str) -> dict[str, dict[datetime, datetime]]:
         """This object's entries in ``_received``, by path."""
@@ -693,18 +699,25 @@ class SystemSnapshot:
         }
 
     def _note_future_dates(
-        self, attr: str, entity: Any, received_at: datetime | None = None
+        self,
+        attr: str,
+        entity: Any,
+        received_at: datetime | None = None,
+        *,
+        held: object = None,
     ) -> None:
         """Remember when we got dates that still lie in the future (``received_at``, or now).
 
         A date between the start of a fetch and now isn't one: the fetch can include a report made
         while it ran, which must beat an earlier one that was streamed meanwhile.
+        ``held`` is the copy we have, whose dates must not be forgotten.
         """
         now = datetime.now(UTC)
         for path, _ in _DATED_PARTS.get(attr, ()):
             date = _date(entity, path)
             if date is not None and date > now:
-                self._remember_received((attr, entity.id, path), date, received_at or now)
+                in_use = (_date(held, path), date)
+                self._remember_received((attr, entity.id, path), date, received_at or now, in_use)
 
     def _note_state_receipt(self, attr: str, entity: Any) -> None:
         """Tell a unit or Dial when we got its state, if that is dated later: see ``is_online``.
@@ -744,7 +757,7 @@ class SystemSnapshot:
             if cast("Any", existing).id != entity_id:
                 continue
             held = self._received_dates(attr, entity_id)
-            self._note_future_dates(attr, entity)
+            self._note_future_dates(attr, entity, held=existing)
             newer = _newer_parts(
                 attr,
                 existing,
