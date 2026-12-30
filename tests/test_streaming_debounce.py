@@ -11,6 +11,7 @@ import time_machine
 
 from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp.models.indoor_unit import IndoorUnit
+from quilt_hp.models.system import SystemSnapshot
 from quilt_hp.services.streaming import NotifierStream, StreamEvent
 
 
@@ -132,3 +133,41 @@ async def test_debounced_reports_from_a_fast_clock_are_ordered(
         await stream._dispatch_update("indoor_unit", IndoorUnit.from_proto(report(2, at)))
         await asyncio.sleep(0.05)
     assert seen == [expected]
+
+
+@pytest.mark.parametrize("ahead", [timedelta(days=1), timedelta(milliseconds=100)])
+async def test_a_debounced_update_keeps_its_arrival_time_in_the_snapshot(ahead: timedelta) -> None:
+    """A self-test dated in the future, then the correctly dated end of it."""
+    start = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    testing = hds.IndoorUnit(header=hds.EntityMetadata(object_id="idu-1"))
+    testing.test_state.test_mode = hds.INDOOR_UNIT_TEST_MODE_HEALTH_CHECK
+    testing.test_state.updated_ts.FromDatetime(start + ahead)
+    ended = hds.IndoorUnit(header=hds.EntityMetadata(object_id="idu-1"))
+    ended.state.test_mode = hds.INDOOR_UNIT_TEST_MODE_INACTIVE
+    ended.state.updated_ts.FromDatetime(start + timedelta(milliseconds=50))
+
+    snapshot = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
+    stream = _make_stream(debounce_s=0.02)
+    stream.on_indoor_unit_update(snapshot.apply_indoor_unit)
+    with time_machine.travel(start, tick=False) as clock:
+        await stream._dispatch_update("indoor_unit", IndoorUnit.from_proto(testing))
+        clock.move_to(start + timedelta(milliseconds=50))
+        await stream._dispatch_update("indoor_unit", IndoorUnit.from_proto(ended))
+        clock.move_to(start + timedelta(milliseconds=160))
+        await asyncio.sleep(0.05)
+        assert snapshot.indoor_units[0].test_state_received_at == start
+        assert not snapshot.indoor_units[0].is_under_test
+
+
+async def test_a_single_debounced_update_keeps_its_arrival_time() -> None:
+    start = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    report = hds.IndoorUnit(header=hds.EntityMetadata(object_id="idu-1"))
+    report.state.updated_ts.FromDatetime(start + timedelta(days=1))
+    snapshot = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
+    stream = _make_stream(debounce_s=0.02)
+    stream.on_indoor_unit_update(snapshot.apply_indoor_unit)
+    with time_machine.travel(start, tick=False) as clock:
+        await stream._dispatch_update("indoor_unit", IndoorUnit.from_proto(report))
+        clock.move_to(start + timedelta(seconds=5))
+        await asyncio.sleep(0.05)
+    assert snapshot.indoor_units[0].state_received_at == start

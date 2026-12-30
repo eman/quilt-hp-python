@@ -700,13 +700,20 @@ class SystemSnapshot:
         A date between the start of a fetch and now isn't one: the fetch can include a report made
         while it ran, which must beat an earlier one that was streamed meanwhile.
         ``held`` is the copy we have, whose dates must not be forgotten.
+
+        An update that waited to be delivered says itself when it came: see ``_RECEIPT_FIELDS``.
         """
+        came_at = {
+            path: getattr(entity, name) for name, path in _RECEIPT_FIELDS.get(attr, {}).items()
+        }
         now = datetime.now(UTC)
         for path, _ in _DATED_PARTS.get(attr, ()):
             date = _date(entity, path)
-            if date is not None and date > now:
+            came = came_at.get(path)
+            if date is not None and (date > now or came is not None):
                 in_use = (_date(held, path), date)
-                self._remember_received((attr, entity.id, path), date, received_at or now, in_use)
+                first = received_at or came or now
+                self._remember_received((attr, entity.id, path), date, first, in_use)
 
     def _note_state_receipt(self, attr: str, entity: Any) -> None:
         """Tell a unit or Dial when we got its state, if that is dated later: see ``is_online``.

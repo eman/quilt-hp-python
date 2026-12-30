@@ -108,7 +108,8 @@ _KIND_BY_DIFF_FIELD = {"quilt_smart_module": "qsm"}
 def _hold(kind: str, update: Any) -> SystemSnapshot | None:
     """A scratch snapshot with only ``update``, which later ones can be merged into.
 
-    Make it when the update arrives: it notes when that was, if a report is dated in the future.
+    Make it when the update arrives: it notes when that was, also on the update itself, if a report
+    is dated in the future.
     """
     if not isinstance(update, _MODELS[kind]):
         return None
@@ -116,6 +117,7 @@ def _hold(kind: str, update: Any) -> SystemSnapshot | None:
     attr = _SNAPSHOT_LISTS[kind]
     setattr(held, attr, [update])
     held._note_future_dates(attr, update)
+    held._note_state_receipt(attr, update)
     return held
 
 
