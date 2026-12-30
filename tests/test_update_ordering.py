@@ -686,6 +686,31 @@ def test_self_test_dated_in_the_future_does_not_outlast_the_state() -> None:
         assert not current.apply_indoor_unit(together).is_under_test
 
 
+@pytest.mark.parametrize("ended", [True, False])
+def test_a_self_test_that_crossed_a_fetched_state_goes_by_its_date(ended: bool) -> None:
+    """The unit's clock is an hour fast. Its state is fetched while a test report streams in."""
+    running, done = hds.INDOOR_UNIT_TEST_MODE_HEALTH_CHECK, hds.INDOOR_UNIT_TEST_MODE_INACTIVE
+    ahead = T0 + timedelta(hours=1)
+    reply = _system(1, T0 - DAY, T0 - DAY)
+    reply.indoor_units[0].state.test_mode = done
+    reply.indoor_units[0].state.updated_ts.FromDatetime(ahead + timedelta(seconds=4))
+    reply.indoor_units[0].test_state.test_mode = running
+    reply.indoor_units[0].test_state.updated_ts.FromDatetime(ahead - timedelta(seconds=10))
+    diff = hds.IndoorUnit(header=hds.EntityMetadata(object_id="x"))
+    diff.test_state.test_mode = running
+    diff.test_state.updated_ts.FromDatetime(ahead + timedelta(seconds=3 if ended else 5))
+    with time_machine.travel(T0 + timedelta(seconds=3), tick=False) as clock:
+        started = time.monotonic() - 5  # at T0 once the clock has moved
+        held = _snapshot(1, T0 - DAY, T0 - DAY)
+        held._mark_fetched(started - 60)
+        held.apply_indoor_unit(IndoorUnit.from_proto(diff))
+        clock.move_to(T0 + timedelta(seconds=5))
+        fetched = SystemSnapshot.from_proto(reply)
+        fetched._mark_fetched(started)
+        fetched.keep_newer_reports(held)
+    assert fetched.indoor_units[0].is_under_test is not ended
+
+
 def test_a_write_beats_a_change_made_earlier_in_the_same_second() -> None:
     with time_machine.travel(T0 + timedelta(milliseconds=600), tick=False):
         current = _own_dates(1, T0, T0 + timedelta(milliseconds=100))

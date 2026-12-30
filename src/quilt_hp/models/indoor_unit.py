@@ -12,6 +12,7 @@ from quilt_hp.const import (
 )
 from quilt_hp.models._helpers import (
     block_updated_at,
+    crossed,
     enum_or,
     filled_controls,
     header_updated_at,
@@ -424,10 +425,10 @@ class IndoorUnit:
         st_at = self.state.updated_at
         if ts_at is None or st_at is None:
             return ts_mode
-        # Their own dates decide between two that came together.
-        state_at = (self.state_received_at or st_at, st_at)
-        test_at = (self.test_state_received_at or ts_at, ts_at)
-        return st_mode if state_at > test_at else ts_mode
+        if not crossed(self.state_received_at, self.test_state_received_at):
+            st_at = self.state_received_at or st_at
+            ts_at = self.test_state_received_at or ts_at
+        return st_mode if st_at > ts_at else ts_mode
 
     @property
     def is_under_test(self) -> bool:
