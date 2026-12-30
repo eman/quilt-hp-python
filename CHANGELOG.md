@@ -18,10 +18,10 @@
 ### Changed
 - Stream updates to the controls and settings of rooms and devices are ordered by the date of the
   changed part itself, not the header's.
-- Presets, schedule days and weeks, locations and software updates are no longer compared by date.
-  The update that arrives last wins, and a fetch replaces them.
+- Comfort settings, schedule days and weeks, locations and software updates are no longer compared
+  by date. The update that arrives last wins, and a fetch replaces them.
 - New fields say when a part was last changed: `settings_updated_at` on rooms, indoor units and
-  Dials, `attributes_updated_at` on presets, locations and software updates, and
+  Dials, `attributes_updated_at` on comfort settings, locations and software updates, and
   `controls_updated_at` on locations.
 - A date from a fast clock is never taken to be later than when it was received, also once it has
   passed.

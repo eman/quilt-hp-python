@@ -142,7 +142,7 @@ CONFIG: dict[str, Callable[[SystemSnapshot], Any]] = {
     "led": lambda s: s.indoor_units[0].controls.led_color_code,
     "dial name": lambda s: s.controllers[0].name[-1],
     "dial mode": lambda s: s.controllers[0].remote_sensor_mode,
-    "preset name": lambda s: s.comfort_settings[0].name[-1],
+    "comfort setting name": lambda s: s.comfort_settings[0].name[-1],
     "day name": lambda s: s.schedule_days[0].name[-1],
     "week name": lambda s: s.schedule_weeks[0].days[0].weekday,
     "timezone name": lambda s: s.timezone[-1],  # type: ignore[index]
@@ -154,7 +154,7 @@ CONFIG: dict[str, Callable[[SystemSnapshot], Any]] = {
 WHOLE = {
     name: CONFIG[name]
     for name in (
-        "preset name",
+        "comfort setting name",
         "day name",
         "week name",
         "timezone name",
@@ -720,7 +720,7 @@ def test_a_write_beats_a_change_made_earlier_in_the_same_second() -> None:
     assert merged.controls.heating_setpoint_c == 2
 
 
-async def test_fetched_preset_type_decides_whether_a_room_is_away() -> None:
+async def test_fetched_comfort_setting_type_decides_whether_a_room_is_away() -> None:
     """Also if the room's controls are kept from an update that arrived during the fetch."""
 
     def system(kind: ComfortSettingType, at: datetime) -> SystemSnapshot:
