@@ -15,11 +15,13 @@ from quilt_hp._proto import quilt_hds_pb2 as hds
 from quilt_hp.client import QuiltClient
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.enums import ComfortSettingType, WifiConnectionState
+from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.qsm import QuiltSmartModule
 from quilt_hp.models.schedule import ScheduleDay
 from quilt_hp.models.software_update import SoftwareUpdateInfo
 from quilt_hp.models.space import Space
-from quilt_hp.models.system import Location, SystemSnapshot
+from quilt_hp.models.system import SystemSnapshot
+from quilt_hp.services.hds import _now_ts
 from tests.client_harness import connect
 
 if TYPE_CHECKING:
@@ -27,6 +29,7 @@ if TYPE_CHECKING:
 
 
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+DAY = timedelta(days=1)
 LATER = T0 + timedelta(milliseconds=400)  # same second: whole seconds can't order these
 
 
@@ -139,7 +142,7 @@ CONFIG: dict[str, Callable[[SystemSnapshot], Any]] = {
     "led": lambda s: s.indoor_units[0].controls.led_color_code,
     "dial name": lambda s: s.controllers[0].name[-1],
     "dial mode": lambda s: s.controllers[0].remote_sensor_mode,
-    "preset name": lambda s: s.comfort_settings[0].name[-1],
+    "comfort setting name": lambda s: s.comfort_settings[0].name[-1],
     "day name": lambda s: s.schedule_days[0].name[-1],
     "week name": lambda s: s.schedule_weeks[0].days[0].weekday,
     "timezone name": lambda s: s.timezone[-1],  # type: ignore[index]
@@ -147,6 +150,19 @@ CONFIG: dict[str, Callable[[SystemSnapshot], Any]] = {
     "update name": lambda s: s.software_update_infos[0].target_version[-1],
     "module led": lambda s: s.quilt_smart_modules[0].led_color_code,
 }
+# Objects that are sent whole: the last to arrive wins, and a fetch replaces them.
+WHOLE = {
+    name: CONFIG[name]
+    for name in (
+        "comfort setting name",
+        "day name",
+        "week name",
+        "timezone name",
+        "home name",
+        "update name",
+    )
+}
+DATED = {name: get for name, get in CONFIG.items() if name not in WHOLE}
 REPORTS: dict[str, Callable[[SystemSnapshot], Any]] = {
     "room temp": lambda s: s.spaces[0].state.ambient_temperature_c,
     "occupancy": lambda s: s.spaces[0].occupancy_state,
@@ -216,7 +232,8 @@ async def test_updates_during_a_fetch_are_kept() -> None:
     fresh = await _refetch(
         current, _snapshot(1, T0, T0), during=lambda: _apply_all(current, update)
     )
-    assert _values(fresh, CONFIG | REPORTS) == {2}
+    assert _values(fresh, DATED | REPORTS) == {2}
+    assert _values(fresh, WHOLE) == {1}
 
 
 async def test_update_during_a_fetch_loses_to_a_later_fetched_version() -> None:
@@ -253,7 +270,7 @@ async def test_an_ignored_update_does_not_protect_the_held_copy() -> None:
     current = _snapshot(1, LATER, T0)
     late = _snapshot(1, T0 - timedelta(hours=1), T0)
     fresh = await _refetch(current, _snapshot(2, T0, T0), during=lambda: _apply_all(current, late))
-    assert _values(fresh, CONFIG) == {2}
+    assert _values(fresh, DATED) == {2}
 
 
 async def test_an_earlier_fetch_that_ends_last_does_not_undo_a_later_one() -> None:
@@ -274,7 +291,7 @@ async def test_an_earlier_fetch_that_ends_last_does_not_undo_a_later_one() -> No
     service.get_system.return_value = _snapshot(2, LATER, LATER)
     second = await client.get_snapshot()
     release.set()
-    assert _values(await first, CONFIG | REPORTS) == {2}
+    assert _values(await first, DATED | REPORTS) == {2}
     assert _values(second, CONFIG | REPORTS) == {2}
 
 
@@ -288,13 +305,14 @@ async def test_changes_kept_by_one_fetch_are_kept_by_an_overlapping_one() -> Non
     _apply_all(held, _snapshot(2, LATER, LATER))
     first.keep_newer_reports(held)
     second.keep_newer_reports(first)
-    assert _values(second, CONFIG | REPORTS) == {2}
+    assert _values(second, DATED | REPORTS) == {2}
 
 
 def test_snapshots_from_elsewhere_are_compared_by_date() -> None:
     fresh = _snapshot(1, T0, T0)
     fresh.keep_newer_reports(_snapshot(2, LATER, LATER))
-    assert _values(fresh, CONFIG | REPORTS) == {2}
+    assert _values(fresh, DATED | REPORTS) == {2}
+    assert _values(fresh, WHOLE) == {1}
 
 
 async def test_newer_refetch_wins() -> None:
@@ -305,7 +323,8 @@ async def test_newer_refetch_wins() -> None:
 def test_late_stream_update_is_ignored() -> None:
     current = _snapshot(2, LATER, LATER)
     _apply_all(current, _snapshot(1, T0, T0))
-    assert _values(current, CONFIG | REPORTS) == {2}
+    assert _values(current, DATED | REPORTS) == {2}
+    assert _values(current, WHOLE) == {1}
 
 
 async def test_a_fast_client_clock_cannot_pin_a_setpoint() -> None:
@@ -363,12 +382,12 @@ HEADERS = (T0 - timedelta(days=365), T0 - timedelta(hours=1), T0, T0 + timedelta
 async def test_header_date_does_not_order_updates(header_at: datetime) -> None:
     """Returning from Away can bring back an old header date; other writes advance it."""
     newer = _own_dates(2, header_at, T0 + timedelta(hours=6))
-    assert _values(await _refetch(_own_dates(1, T0, T0), newer), CONFIG) == {2}
+    assert _values(await _refetch(_own_dates(1, T0, T0), newer), DATED) == {2}
     streamed = _own_dates(1, T0, T0)
     _apply_all(streamed, newer)
-    assert _values(streamed, CONFIG) == {2}
+    assert _values(streamed, DATED) == {2}
     _apply_all(streamed, _own_dates(1, T0, T0))  # a late push
-    assert _values(streamed, CONFIG) == {2}
+    assert _values(streamed, DATED) == {2}
 
 
 @pytest.mark.parametrize("header_at", HEADERS)
@@ -378,7 +397,7 @@ async def test_header_date_does_not_order_a_fetch_overlapping_an_update(
     current, away = _own_dates(1, T0, T0), _own_dates(1, T0, T0)
     newer = _own_dates(2, header_at, T0 + timedelta(hours=6))
     fresh = await _refetch(current, away, during=lambda: _apply_all(current, newer))
-    assert _values(fresh, CONFIG) == {2}
+    assert _values(fresh, DATED) == {2}
 
 
 def test_equally_dated_update_wins() -> None:
@@ -432,12 +451,12 @@ def test_a_wrong_date_is_not_believed_once_it_has_passed() -> None:
     with time_machine.travel(T0, tick=False) as clock:
         current = _snapshot(2, T0 - timedelta(hours=1), T0)
         _apply_all(current, wrong)
-        assert _values(current, CONFIG) == {1}
+        assert _values(current, DATED) == {1}
         clock.move_to(T0 + timedelta(minutes=65))
         _apply_all(current, real)
-        assert _values(current, CONFIG) == {2}
+        assert _values(current, DATED) == {2}
         _apply_all(current, wrong)  # a late push
-        assert _values(current, CONFIG) == {2}
+        assert _values(current, DATED) == {2}
 
 
 def test_every_future_date_is_remembered() -> None:
@@ -454,7 +473,7 @@ def test_every_future_date_is_remembered() -> None:
         fresh.keep_newer_reports(current)
         for snapshot in (current, fresh):
             _apply_all(snapshot, first)
-            assert _values(snapshot, CONFIG) == {2}
+            assert _values(snapshot, DATED) == {2}
 
 
 def test_remembered_future_dates_are_limited() -> None:
@@ -463,6 +482,24 @@ def test_remembered_future_dates_are_limited() -> None:
         ahead = datetime.now(UTC) + timedelta(hours=1, minutes=minute)
         current.apply_space(_own_dates(1, T0, ahead).spaces[0])
     assert max(len(dates) for dates in current._received.values()) == 16
+
+
+def test_the_date_in_use_is_remembered_beyond_the_limit() -> None:
+    """Or a device that stops reporting would look online until that date."""
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(2, T0 - DAY, T0 - DAY)
+        _apply_all(current, _snapshot(1, T0, T0 + DAY))
+        for second in range(1, 41):  # its clock was set back, but is still an hour fast
+            clock.move_to(T0 + timedelta(seconds=second))
+            _apply_all(current, _snapshot(2, T0, T0 + timedelta(hours=1, seconds=second)))
+        fresh = _snapshot(1, T0, T0 + DAY)
+        fresh.keep_newer_reports(current)
+        assert max(len(dates) for dates in current._received.values()) == 16
+        clock.move_to(T0 + timedelta(minutes=12))
+        for snapshot in (current, fresh):
+            assert _values(snapshot, REPORTS) == {1}
+            assert not snapshot.indoor_units[0].is_online
+            assert not snapshot.controllers[0].is_online
 
 
 def test_a_held_future_date_does_not_block_a_correctly_dated_update() -> None:
@@ -487,7 +524,7 @@ async def test_a_fetch_is_compared_by_date_with_a_snapshot_of_unknown_age() -> N
     fresh = _snapshot(1, T0, T0)
     fresh._mark_fetched(time.monotonic())
     fresh.keep_newer_reports(_snapshot(2, LATER, LATER))
-    assert _values(fresh, CONFIG | REPORTS) == {2}
+    assert _values(fresh, DATED | REPORTS) == {2}
 
 
 async def test_a_wrong_date_is_remembered_across_fetches() -> None:
@@ -501,22 +538,6 @@ async def test_a_wrong_date_is_remembered_across_fetches() -> None:
         assert _values(fresh, CONFIG) == {2}
 
 
-def test_location_parts_are_ordered_separately() -> None:
-    def location(name: str, paused: int, named_at: datetime, paused_at: datetime) -> Location:
-        p = hds.Location(header=hds.EntityMetadata(object_id="x"))
-        p.attributes.name = name
-        p.attributes.updated_ts.FromDatetime(named_at)
-        p.controls.schedule_execution = paused  # type: ignore[assignment]
-        p.controls.updated_ts.FromDatetime(paused_at)
-        return Location.from_proto(p)
-
-    snapshot = _snapshot(1, T0 - timedelta(days=1), T0)
-    snapshot.apply_location(location("New", hds.SCHEDULE_EXECUTION_RUNNING, LATER, T0))
-    merged = snapshot.apply_location(location("Old", hds.SCHEDULE_EXECUTION_PAUSED, T0, LATER))
-    assert (merged.name, merged.schedule_paused) == ("New", True)
-    assert snapshot.locations == [merged]
-
-
 def test_a_finished_software_update_clears_the_pending_one() -> None:
     """The idle record is empty and undated, under the header date it was created with."""
     snapshot = _snapshot(1, T0, T0)
@@ -526,29 +547,202 @@ def test_a_finished_software_update_clears_the_pending_one() -> None:
     assert snapshot.software_update_infos[0].target_version == ""
 
 
-def test_schedule_event_edit_dates_the_program() -> None:
+def _schedule_day(name: str, *events: tuple[int, datetime]) -> hds.ScheduleDay:
+    p = hds.ScheduleDay(header=hds.EntityMetadata(object_id="x"))
+    p.attributes.name = name
+    for start_s, at in events:
+        p.events.add(start_s=start_s).updated_ts.FromDatetime(at)
+    return p
+
+
+def test_deleting_the_latest_schedule_event_is_applied() -> None:
     snapshot = _snapshot(1, T0, T0)
-    p = _system(2, T0, T0).schedule_days[0]
-    p.events.add(start_s=60).updated_ts.FromDatetime(LATER)
-    snapshot.apply_schedule_day(ScheduleDay.from_proto(p))
-    snapshot.apply_schedule_day(ScheduleDay.from_proto(_system(1, T0, T0).schedule_days[0]))
+    both = _schedule_day("Day", (60, T0), (120, LATER))
+    snapshot.apply_schedule_day(ScheduleDay.from_proto(both))
+    snapshot.apply_schedule_day(ScheduleDay.from_proto(_schedule_day("Day", (60, T0))))
     assert [e.start_s for e in snapshot.schedule_days[0].events] == [60]
 
 
-async def test_kept_preset_type_decides_whether_a_room_is_away() -> None:
+def test_undated_schedule_rename_is_applied() -> None:
+    """The library sends no date with a name."""
+    snapshot = _snapshot(1, T0, T0)
+    snapshot.apply_schedule_day(ScheduleDay.from_proto(_schedule_day("New", (60, T0 - DAY))))
+    assert snapshot.schedule_days[0].name == "New"
+
+
+async def test_report_dated_in_the_future_does_not_block_later_ones() -> None:
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(3, T0 - DAY, T0 - DAY)
+        _apply_all(current, _snapshot(1, T0, T0 + DAY))
+        assert _values(current, REPORTS) == {1}
+        clock.move_to(T0 + timedelta(minutes=5))
+        later = T0 + timedelta(minutes=5)
+        assert _values(await _refetch(current, _snapshot(2, T0, later)), REPORTS) == {2}
+        _apply_all(current, _snapshot(2, T0, later))
+        assert _values(current, REPORTS) == {2}
+        clock.move_to(T0 + 2 * DAY)
+        _apply_all(current, _snapshot(1, T0, T0 + DAY))  # a late push, its date now past
+        assert _values(current, REPORTS) == {2}
+
+
+@pytest.mark.parametrize("fetched_is_newer", [True, False])
+@pytest.mark.parametrize("held_began", [None, -1, 1])
+def test_reports_from_a_fast_clock_that_cross_go_by_their_dates(
+    held_began: int | None, fetched_is_newer: bool
+) -> None:
+    """One is fetched while the other arrives, so when we got them doesn't tell their order."""
+    ahead = T0 + timedelta(hours=1)
+    newer, older = _snapshot(2, T0, ahead + timedelta(seconds=4)), _snapshot(1, T0, ahead)
+    fetched, other = (newer, older) if fetched_is_newer else (older, newer)
+    with time_machine.travel(T0 + timedelta(seconds=3), tick=False) as clock:
+        started = time.monotonic() - 3  # at T0; time_machine leaves this clock alone
+        if held_began is None:  # streamed
+            held = _snapshot(1, T0 - DAY, T0 - DAY)
+            held._mark_fetched(started - 60)
+            _apply_all(held, other)
+        else:
+            held = other
+            held._mark_fetched(started + held_began)
+        clock.move_to(T0 + timedelta(seconds=5))
+        fetched._mark_fetched(started - 2)
+        fetched.keep_newer_reports(held)
+        assert _values(fetched, REPORTS) == {2}
+        clock.move_to(T0 + timedelta(seconds=6))
+        _apply_all(fetched, _snapshot(2, T0, ahead + timedelta(seconds=4)))  # pushed as well
+        assert _values(fetched, REPORTS) == {2}
+
+
+def test_a_fast_clock_that_is_set_back_does_not_block_reports_for_long() -> None:
+    """From a day fast to an hour fast, so both dates still lie in the future."""
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(1, T0 - DAY, T0 - DAY)
+        _apply_all(current, _snapshot(1, T0, T0 + DAY))
+        clock.move_to(T0 + timedelta(seconds=61))
+        _apply_all(current, _snapshot(2, T0, T0 + timedelta(hours=1, seconds=61)))
+        assert _values(current, REPORTS) == {2}
+
+
+def test_a_corrected_clock_does_not_block_reports() -> None:
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(1, T0 - DAY, T0 - DAY)
+        _apply_all(current, _snapshot(1, T0, T0 + DAY))
+        clock.move_to(T0 + timedelta(seconds=5))
+        _apply_all(current, _snapshot(2, T0, T0 + timedelta(seconds=4)))
+        assert _values(current, REPORTS) == {2}
+
+
+def test_a_report_made_during_a_fetch_keeps_its_date() -> None:
+    """It may be right, so it isn't taken back to when the fetch began."""
+    with time_machine.travel(T0 + timedelta(seconds=5), tick=False):
+        started = time.monotonic() - 5  # at T0; time_machine leaves this clock alone
+        held = _snapshot(1, T0 - DAY, T0 - DAY)
+        held._mark_fetched(started - 60)
+        _apply_all(held, _snapshot(1, T0 - DAY, T0 + timedelta(seconds=3)))
+        fetched = _snapshot(2, T0 - DAY, T0 + timedelta(seconds=4))
+        fetched._mark_fetched(started)
+        fetched.keep_newer_reports(held)
+        assert _values(fetched, REPORTS) == {2}
+        _apply_all(fetched, _snapshot(1, T0 - DAY, T0 + timedelta(seconds=3)))  # a late push
+        assert _values(fetched, REPORTS) == {2}
+
+
+async def test_device_with_a_fast_clock_goes_offline_when_it_stops_reporting() -> None:
+    def online(s: SystemSnapshot) -> set[bool]:
+        return {s.indoor_units[0].is_online, s.controllers[0].is_online}
+
+    with time_machine.travel(T0, tick=False) as clock:
+        streamed = _snapshot(1, T0 - DAY, T0 - DAY)
+        _apply_all(streamed, _snapshot(1, T0, T0 + DAY))
+        fetched = await _refetch(_snapshot(1, T0, T0 + DAY), _snapshot(1, T0, T0 + DAY))
+        assert online(streamed) == online(fetched) == {True}
+        clock.move_to(T0 + timedelta(minutes=12))
+        again = await _refetch(fetched, _snapshot(1, T0, T0 + DAY))
+        assert online(streamed) == online(fetched) == online(again) == {False}
+        _apply_all(streamed, _snapshot(1, T0, T0 + DAY + timedelta(minutes=12)))
+        assert online(streamed) == {True}
+
+
+def test_self_test_dated_in_the_future_does_not_outlast_the_state() -> None:
+    def unit(at: datetime, state: int, test: int | None = None) -> IndoorUnit:
+        p = hds.IndoorUnit(header=hds.EntityMetadata(object_id="x"))
+        p.state.test_mode = state  # type: ignore[assignment]
+        p.state.updated_ts.FromDatetime(at)
+        if test is not None:
+            p.test_state.test_mode = test  # type: ignore[assignment]
+            p.test_state.updated_ts.FromDatetime(at - timedelta(seconds=1))
+        return IndoorUnit.from_proto(p)
+
+    running = hds.INDOOR_UNIT_TEST_MODE_HEALTH_CHECK
+    done = hds.INDOOR_UNIT_TEST_MODE_INACTIVE
+    with time_machine.travel(T0, tick=False) as clock:
+        current = _snapshot(1, T0 - DAY, T0 - DAY)
+        assert current.apply_indoor_unit(unit(T0 + DAY, running, running)).is_under_test
+        clock.move_to(T0 + timedelta(minutes=5))
+        merged = current.apply_indoor_unit(unit(T0 + timedelta(minutes=5), done))
+        assert merged.test_state is not None  # kept
+        assert not merged.is_under_test
+        # Two that came together still go by their own dates.
+        together = unit(T0 + 2 * DAY, done, running)
+        assert not current.apply_indoor_unit(together).is_under_test
+
+
+@pytest.mark.parametrize("ended", [True, False])
+def test_a_self_test_that_crossed_a_fetched_state_goes_by_its_date(ended: bool) -> None:
+    """The unit's clock is an hour fast. Its state is fetched while a test report streams in."""
+    running, done = hds.INDOOR_UNIT_TEST_MODE_HEALTH_CHECK, hds.INDOOR_UNIT_TEST_MODE_INACTIVE
+    ahead = T0 + timedelta(hours=1)
+    reply = _system(1, T0 - DAY, T0 - DAY)
+    reply.indoor_units[0].state.test_mode = done
+    reply.indoor_units[0].state.updated_ts.FromDatetime(ahead + timedelta(seconds=4))
+    reply.indoor_units[0].test_state.test_mode = running
+    reply.indoor_units[0].test_state.updated_ts.FromDatetime(ahead - timedelta(seconds=10))
+    diff = hds.IndoorUnit(header=hds.EntityMetadata(object_id="x"))
+    diff.test_state.test_mode = running
+    diff.test_state.updated_ts.FromDatetime(ahead + timedelta(seconds=3 if ended else 5))
+    with time_machine.travel(T0 + timedelta(seconds=3), tick=False) as clock:
+        started = time.monotonic() - 5  # at T0 once the clock has moved
+        held = _snapshot(1, T0 - DAY, T0 - DAY)
+        held._mark_fetched(started - 60)
+        held.apply_indoor_unit(IndoorUnit.from_proto(diff))
+        clock.move_to(T0 + timedelta(seconds=5))
+        fetched = SystemSnapshot.from_proto(reply)
+        fetched._mark_fetched(started)
+        fetched.keep_newer_reports(held)
+    assert fetched.indoor_units[0].is_under_test is not ended
+
+
+def test_a_write_beats_a_change_made_earlier_in_the_same_second() -> None:
+    with time_machine.travel(T0 + timedelta(milliseconds=600), tick=False):
+        current = _own_dates(1, T0, T0 + timedelta(milliseconds=100))
+        update = _system(2, T0, T0).spaces[0]
+        update.controls.updated_ts.CopyFrom(_now_ts())
+        merged = current.apply_space(Space.from_proto(update))
+    assert merged.controls.heating_setpoint_c == 2
+
+
+async def test_fetched_comfort_setting_type_decides_whether_a_room_is_away() -> None:
+    """Also if the room's controls are kept from an update that arrived during the fetch."""
+
     def system(kind: ComfortSettingType, at: datetime) -> SystemSnapshot:
-        p = _system(1, T0, T0)
+        p = _system(1, at, T0)
         p.spaces[0].controls.comfort_setting_id_string = "x"
         p.comfort_settings[0].attributes.type = kind  # type: ignore[assignment]
-        p.comfort_settings[0].attributes.updated_ts.FromDatetime(at)
         return SystemSnapshot.from_proto(p)
 
     current = system(ComfortSettingType.ACTIVE, T0)
-    away = system(ComfortSettingType.AWAY, LATER).comfort_settings[0]
+    room = system(ComfortSettingType.ACTIVE, LATER).spaces[0]
     fresh = await _refetch(
-        current,
-        system(ComfortSettingType.ACTIVE, T0),
-        during=lambda: current.apply_comfort_setting(away),
+        current, system(ComfortSettingType.AWAY, T0), during=lambda: current.apply_space(room)
     )
-    assert fresh.comfort_settings[0].type is ComfortSettingType.AWAY
+    assert fresh.spaces[0].controls_updated_at == LATER  # kept
     assert fresh.spaces[0].is_away
+
+
+def test_a_late_update_replaces_a_whole_object() -> None:
+    """Even one with a date of its own, and all of it."""
+    current = _snapshot(2, LATER, LATER)
+    late = _snapshot(1, T0, T0)
+    _apply_all(current, late)
+    assert current.comfort_settings == late.comfort_settings
+    assert current.locations == late.locations
+    assert current.software_update_infos == late.software_update_infos

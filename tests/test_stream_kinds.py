@@ -18,6 +18,7 @@ from quilt_hp.services.streaming import (
     NotifierStream,
     StreamEvent,
     _coalesce,
+    _hold,
 )
 
 REGISTER = {
@@ -57,7 +58,7 @@ async def test_each_kind_reaches_only_its_own_callback(kind: str, debounce_s: fl
     [(name, entity)] = got
     assert name == kind
     assert type(entity) is _MODELS[kind]
-    assert type(_coalesce(kind, entity, entity)) is _MODELS[kind]
+    assert type(_coalesce(kind, _hold(kind, entity), entity)) is _MODELS[kind]
     snapshot = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
     assert getattr(snapshot, f"apply_{kind}")(entity).id == "x1"
     assert [item.id for item in getattr(snapshot, _SNAPSHOT_LISTS[kind])] == ["x1"]

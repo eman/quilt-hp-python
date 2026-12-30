@@ -210,17 +210,21 @@ A refetch can overlap a stream update and return an older version than the strea
 hold:
 
 - Device reports (state, presence, occupancy, …) are each compared by their own `updated_at`.
-- Controls, settings, presets, schedules and other configuration come from the fetch, except a part
-  that an `apply_*()` call changed after the fetch began. The later date then decides.
+- Controls and settings of rooms and devices come from the fetch, except a part that an `apply_*()`
+  call changed after the fetch began. The later date then decides.
+- Comfort settings, schedule days and weeks, locations and software updates always come from the
+  fetch. A change to one that arrives during a fetch can be missing until its next update or fetch.
 
 If updates arrive between `get_snapshot()` returning and you replacing your current snapshot, call
 `fresh.keep_newer_reports(current)` just before the swap; it follows the same rules.
 
-The `apply_*()` methods compare each part by its own date too: `controls_updated_at`,
-`settings_updated_at`, `attributes_updated_at` (presets, locations, software updates) or
-`changed_at` (schedules). An update wins if its date is equal or later, or if either has none. A
-date never counts as later than when the client first received it, so a fast clock can't outrank
-later changes. The server's own dates (`controls_written_at`, `settings_written_at`, `updated_at`
+For rooms, devices and sensors, the `apply_*()` methods compare each part by its own date too:
+`controls_updated_at`, `settings_updated_at` or the report's `updated_at`. An update wins if its date
+is equal or later, or if either has none. A date never counts as later than when the client first
+received it, so a fast clock can't outrank later changes or reports. (Two reports with future dates
+received within a minute of each other go by their own dates, as either may have been sent first.)
+Comfort settings, schedule days and weeks, locations and software updates are replaced by whichever update arrives last, whatever its
+date. The server's own dates (`controls_written_at`, `settings_written_at`, `updated_at`
 on presets, schedules, locations and software updates) are for information only: an automatic
 change, such as a room returning from Away, can bring back an old one.
 
@@ -414,7 +418,8 @@ class IndoorUnitState:
 
 `IndoorUnit.is_online` is computed locally from `state.updated_at`
 (`datetime.now(UTC) - updated_at < quilt_hp.const.DEVICE_ONLINE_WINDOW`, 11 minutes), and `IndoorUnit.led_on` returns `False`
-whenever `is_online` is `False`, even if `led_color_code` is non-zero.
+whenever `is_online` is `False`, even if `led_color_code` is non-zero. If the device's clock is fast
+and the snapshot got the state before its date, that time (`state_received_at`) is used instead.
 
 `fan_speed_rpm` is the actual speed. `fan_speed_setpoint_rpm` is 0 while the fan is on auto, even if
 it is running. Don't use `light_brightness_percent` to tell whether the light is on: it has been seen
@@ -467,7 +472,8 @@ class IndoorUnitTestState:
 
 `idu.dew_point_c` is the inlet dew point, or `None` when the climate reading is absent or flagged
 invalid; the unit updates it every few seconds. `idu.effective_test_mode` is
-the mode from whichever of `test_state` and `state` was updated more recently (the server reports
+the mode from whichever of `test_state` and `state` was updated more recently (a date from a fast
+clock counts as when the snapshot got it: `state_received_at`, `test_state_received_at`; the server reports
 it in both, and a snapshot merged from sparse diffs can hold a stale copy of either); a source
 reporting `UNSPECIFIED` is ignored. `idu.is_under_test` is `True` while that mode is anything but `INACTIVE` (health
 check, commissioning or another test), during which the unit's behaviour is driven by the test
@@ -713,7 +719,6 @@ class ScheduleDay:
     space_id: str
     events: list[ScheduleEvent]
     updated_at: datetime | None
-    changed_at: datetime | None              # latest date on its name or events
 ```
 
 #### `ScheduleEvent`
@@ -746,7 +751,6 @@ class ScheduleWeek:
     space_id: str
     days: list[ScheduleWeekDay]
     updated_at: datetime | None
-    changed_at: datetime | None              # latest date on any of its days
 ```
 
 #### `ScheduleWeekDay`

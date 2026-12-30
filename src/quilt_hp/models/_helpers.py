@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import IntEnum
 
 from quilt_hp.const import DEVICE_ONLINE_WINDOW, PROTO_TIMESTAMP_UNSET_SECONDS
@@ -113,18 +113,32 @@ def block_updated_at(proto: object, part: str) -> datetime | None:
     return timestamp_or_none(getattr(present_submsg(proto, part), "updated_ts", None))
 
 
-def latest_updated_at(*blocks: object) -> datetime | None:
-    """The latest ``updated_ts`` among ``blocks``, or None if none has one."""
-    dates = (timestamp_or_none(getattr(block, "updated_ts", None)) for block in blocks)
-    return max((at for at in dates if at is not None), default=None)
-
-
-def reported_recently(updated_at: datetime | None) -> bool:
+def reported_recently(updated_at: datetime | None, received_at: datetime | None = None) -> bool:
     """True if a device's last state report is within ``DEVICE_ONLINE_WINDOW``.
 
-    A device with no report timestamp at all is offline.
+    ``received_at`` replaces the date of a report from a device whose clock is fast; otherwise
+    the device would count as online until that date. One with no report timestamp is offline.
     """
-    return updated_at is not None and datetime.now(tz=UTC) - updated_at < DEVICE_ONLINE_WINDOW
+    if updated_at is None:
+        return False
+    return datetime.now(tz=UTC) - (received_at or updated_at) < DEVICE_ONLINE_WINDOW
+
+
+# How far apart we can get two reports that crossed, one fetched while the other was streamed. A
+# fetch takes less, and it is short enough that a device whose clock was set back isn't ignored
+# for long.
+_MAX_CROSSING = timedelta(seconds=60)
+
+
+def crossed(a_received_at: datetime | None, b_received_at: datetime | None) -> bool:
+    """True if two reports with future dates came so close together that they may have crossed.
+
+    When we got them then doesn't tell their order. Their own dates do, though wrong, if both come
+    from the same device. The arguments are None for a report without a future date.
+    """
+    if a_received_at is None or b_received_at is None:
+        return False
+    return abs(a_received_at - b_received_at) <= _MAX_CROSSING
 
 
 def _id_variant_keys(raw: str) -> tuple[str, ...]:

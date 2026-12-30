@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from quilt_hp.models._helpers import _id_variants, block_updated_at, header_updated_at
+from quilt_hp.models._helpers import _id_variants, block_updated_at, crossed, header_updated_at
 from quilt_hp.models.comfort import ComfortSetting
 from quilt_hp.models.controller import Controller
 from quilt_hp.models.diagnostics import (
@@ -100,9 +100,10 @@ _SENSOR_REPORT_FIELDS = (
     "sequence_number",
 )
 
-# For each entity list, the parts that are dated separately: (path to the date, fields it dates,
-# or none for every field).
+# For each entity list, the parts that are dated separately: (path to the date, fields it dates).
 # A fetch or a late stream update can return an older version of any one of them.
+# Lists not named here (comfort settings, schedules, locations, software updates) hold objects that
+# are sent whole. They aren't compared: the last to arrive wins, and a fetch replaces them.
 _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "spaces": (
         ("state.updated_at", ("state",)),
@@ -174,15 +175,6 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     ),
     "remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
     "controller_remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
-    "locations": (
-        ("attributes_updated_at", ("attributes_updated_at", "name", "timezone")),
-        ("controls_updated_at", ("controls_updated_at", "schedule_paused")),
-    ),
-    # These are replaced whole.
-    "comfort_settings": (("attributes_updated_at", ()),),
-    "software_update_infos": (("attributes_updated_at", ()),),
-    "schedule_days": (("changed_at", ()),),
-    "schedule_weeks": (("changed_at", ()),),
 }
 
 
@@ -299,12 +291,19 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
 _CONFIG_BLOCKS = {
     "controls_updated_at": "controls",
     "settings_updated_at": "settings",
-    "attributes_updated_at": "attributes",
-    "changed_at": "",  # several blocks, always sent together
 }
 
 # Dates that lay in the future when we first got them, and when that was, by path.
 type _Received = Mapping[str, Mapping[datetime, datetime]]
+
+# Fields that hold when we got a report with such a date, and the path to that date.
+_RECEIPT_FIELDS = {
+    "indoor_units": {
+        "state_received_at": "state.updated_at",
+        "test_state_received_at": "test_state.updated_at",
+    },
+    "controllers": {"state_received_at": "state_updated_at"},
+}
 
 # How many such dates to remember for each part: enough for copies that arrive late or twice.
 _MAX_RECEIVED = 16
@@ -322,10 +321,11 @@ def _is_newer(previous: datetime | None, current: datetime | None) -> bool:
     return previous is not None and current is not None and previous > current
 
 
-def _config_date(entity: object, path: str, received: _Received) -> datetime | None:
-    """When this part of the configuration changed, as far as its date can be believed.
+def _believable_date(entity: object, path: str, received: _Received) -> datetime | None:
+    """When this part changed or was reported, as far as its date can be believed.
 
-    Whoever changed it dated it, maybe with a fast clock. It can't have changed after we got it.
+    Whoever changed it, or the device, dated it, maybe with a fast clock. It can't be from after we
+    got it.
     If it lies in the future and we don't know when we got it, it says nothing.
     """
     date = _date(entity, path)
@@ -348,19 +348,21 @@ def _newer_parts(
     """The parts of ``previous`` with a later date than in ``current``, but not those in ``skip``.
 
     A part without a date on either side is never kept: an absent state means offline.
+
+    Reports that ``crossed`` go by their own dates.
     """
     kept: dict[str, Any] = {}
-    for path, names in _DATED_PARTS[kind]:
+    for path, names in _DATED_PARTS.get(kind, ()):
         if path in skip:
             continue
-        if path in _CONFIG_BLOCKS:
-            before = _config_date(previous, path, previous_received)
-            now = _config_date(current, path, received)
-        else:
-            before, now = _date(previous, path), _date(current, path)
+        before = _believable_date(previous, path, previous_received)
+        now = _believable_date(current, path, received)
+        dates = _date(previous, path), _date(current, path)
+        both_wrong = before != dates[0] and now != dates[1]
+        if path not in _CONFIG_BLOCKS and both_wrong and crossed(before, now):
+            before, now = dates
         if _is_newer(before, now):
-            every = (f.name for f in fields(cast("Any", previous)) if f.init)
-            kept.update({name: getattr(previous, name) for name in names or every})
+            kept.update({name: getattr(previous, name) for name in names})
     return kept
 
 
@@ -455,7 +457,7 @@ class SystemSnapshot:
     _changed: dict[tuple[str, str, str], float] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
-    # For each part of the configuration, the dates that lay in the future when we first got them,
+    # For each part in ``_DATED_PARTS``, the dates that lay in the future when we first got them,
     # and when that was. Without this a wrong date would be believed once it had passed.
     _received: dict[tuple[str, str, str], dict[datetime, datetime]] = field(
         default_factory=dict, init=False, repr=False, compare=False
@@ -593,10 +595,12 @@ class SystemSnapshot:
         it count.
 
         Each device report (state, presence, occupancy, …) is compared by its own timestamp.
-        Configuration (controls, settings, presets, schedules, …) is taken from the fetch, unless
-        ``previous`` got it after this fetch began, from an update or a later fetch. The later
+        Controls and settings of rooms and devices are taken from the fetch, unless
+        ``previous`` got them after this fetch began, from an update or a later fetch. The later
         date then decides. The same goes for a snapshot that didn't come from
         ``QuiltClient.get_snapshot()``, since it is not known when it was fetched.
+        Comfort settings, schedules, locations and software updates always come from this snapshot,
+        even if an update changed them during the fetch.
 
         The set of devices always comes from this snapshot, as does a device it reports with no
         state (offline).
@@ -617,8 +621,9 @@ class SystemSnapshot:
                 )
                 theirs = previous._received_dates(kind, entity.id)
                 for path, dates in theirs.items():
+                    in_use = (_date(old[entity.id], path), _date(entity, path))
                     for date, received_at in dates.items():
-                        self._remember_received((kind, entity.id, path), date, received_at)
+                        self._remember_received((kind, entity.id, path), date, received_at, in_use)
                 newer = _newer_parts(
                     kind,
                     old[entity.id],
@@ -629,8 +634,7 @@ class SystemSnapshot:
                 )
                 if newer:
                     entities[i] = replace(entity, **newer)
-        if self.locations:
-            self.timezone = self.locations[0].timezone
+                self._note_state_receipt(kind, entities[i])
         for space in self.spaces:
             self.enrich_space(space)
 
@@ -639,16 +643,18 @@ class SystemSnapshot:
 
         We then have it as of that moment too, whichever version is kept.
         """
-        if self._fetch_started is None:
-            return True
-        known = [previous._changed.get(key), previous._fetch_started]
-        at = max((t for t in known if t is not None), default=None)
-        if at is None:
+        at = previous._known_at(key)
+        if self._fetch_started is None or at is None:
             return True
         if at < self._fetch_started:
             return False
         self._changed[key] = max(at, self._changed.get(key, at))
         return True
+
+    def _known_at(self, key: tuple[str, str, str]) -> float | None:
+        """When we last got this part of the configuration, or None if that isn't known."""
+        known = (self._changed.get(key), self._fetch_started)
+        return max((t for t in known if t is not None), default=None)
 
     def _mark_fetched(self, started: float) -> None:
         """Note that the client fetched this snapshot, beginning at ``started``."""
@@ -658,38 +664,72 @@ class SystemSnapshot:
         for kind in _DATED_PARTS:
             for entity in getattr(self, kind):
                 self._note_future_dates(kind, entity, began)
+                self._note_state_receipt(kind, entity)
 
     def _remember_received(
-        self, key: tuple[str, str, str], date: datetime, received_at: datetime
+        self,
+        key: tuple[str, str, str],
+        date: datetime,
+        received_at: datetime,
+        in_use: tuple[datetime | None, ...],
     ) -> None:
+        """Note when we got ``date``; forget the oldest beyond the limit, but none ``in_use``."""
         dates = self._received.setdefault(key, {})
         dates[date] = min(received_at, dates.get(date, received_at))
         if len(dates) > _MAX_RECEIVED:
-            del dates[min(dates, key=lambda d: dates[d])]
+            del dates[min(dates.keys() - set(in_use), key=lambda d: dates[d])]
 
     def _received_dates(self, attr: str, entity_id: str) -> dict[str, dict[datetime, datetime]]:
         """This object's entries in ``_received``, by path."""
         return {
             path: dict(self._received[attr, entity_id, path])
-            for path, _ in _DATED_PARTS[attr]
+            for path, _ in _DATED_PARTS.get(attr, ())
             if (attr, entity_id, path) in self._received
         }
 
     def _note_future_dates(
-        self, attr: str, entity: Any, received_at: datetime | None = None
+        self,
+        attr: str,
+        entity: Any,
+        received_at: datetime | None = None,
+        *,
+        held: object = None,
     ) -> None:
-        """Remember when we got dates that still lie in the future (``received_at``, or now)."""
+        """Remember when we got dates that still lie in the future (``received_at``, or now).
+
+        A date between the start of a fetch and now isn't one: the fetch can include a report made
+        while it ran, which must beat an earlier one that was streamed meanwhile.
+        ``held`` is the copy we have, whose dates must not be forgotten.
+
+        An update that waited to be delivered says itself when it came: see ``_RECEIPT_FIELDS``.
+        """
+        came_at = {
+            path: getattr(entity, name) for name, path in _RECEIPT_FIELDS.get(attr, {}).items()
+        }
         now = datetime.now(UTC)
-        for path, _ in _DATED_PARTS[attr]:
-            date = _date(entity, path) if path in _CONFIG_BLOCKS else None
-            if date is not None and date > now:
-                self._remember_received((attr, entity.id, path), date, received_at or now)
+        for path, _ in _DATED_PARTS.get(attr, ()):
+            date = _date(entity, path)
+            came = came_at.get(path)
+            if date is not None and (date > now or came is not None):
+                in_use = (_date(held, path), date)
+                first = received_at or came or now
+                self._remember_received((attr, entity.id, path), date, first, in_use)
+
+    def _note_state_receipt(self, attr: str, entity: Any) -> None:
+        """Tell a unit or Dial when we got its state, if that is dated later: see ``is_online``.
+
+        And a unit's ``test_state``: see ``effective_test_mode``.
+        """
+        for name, path in _RECEIPT_FIELDS.get(attr, {}).items():
+            dates = self._received.get((attr, entity.id, path), {})
+            date = _date(entity, path)
+            setattr(entity, name, dates.get(date) if date is not None else None)
 
     def _note_changes(self, attr: str, update: object, kept: dict[str, Any]) -> None:
         """Record when the configuration in ``update`` arrived, except what was ``kept`` instead."""
         entity = cast("Any", update)
         missing: frozenset[str] = getattr(entity, "missing_blocks", frozenset())
-        for path, _ in _DATED_PARTS[attr]:
+        for path, _ in _DATED_PARTS.get(attr, ()):
             block = _CONFIG_BLOCKS.get(path)
             if block is not None and block not in missing and path not in kept:
                 self._changed[attr, entity.id, path] = time.monotonic()
@@ -698,8 +738,8 @@ class SystemSnapshot:
         """Merge (or add) an update; returns the object as the snapshot now has it.
 
         Devices, sensors and rooms are merged: blocks the update leaves out, or has an older
-        version of, keep their value. Other objects are sent whole, so they are replaced,
-        unless the update is an older copy.
+        version of, keep their value. Other objects are sent whole and replaced, whatever their
+        date: the last to arrive wins.
         """
         entity_id = cast("Any", entity).id
         if self._is_removed(kind, entity_id):
@@ -713,7 +753,7 @@ class SystemSnapshot:
             if cast("Any", existing).id != entity_id:
                 continue
             held = self._received_dates(attr, entity_id)
-            self._note_future_dates(attr, entity)
+            self._note_future_dates(attr, entity, held=existing)
             newer = _newer_parts(
                 attr,
                 existing,
@@ -724,13 +764,11 @@ class SystemSnapshot:
             self._note_changes(attr, entity, newer)
             if attr in _BLOCK_FIELDS:
                 entity = _merged(attr, existing, entity, newer)
-            elif len(newer) == sum(f.init for f in fields(cast("Any", existing))):
-                return existing
-            elif newer:
-                entity = replace(cast("Any", entity), **newer)
+            self._note_state_receipt(attr, entity)
             items[i] = entity
             return entity
         self._note_future_dates(attr, entity)
+        self._note_state_receipt(attr, entity)
         self._note_changes(attr, entity, {})
         items.append(entity)
         return entity

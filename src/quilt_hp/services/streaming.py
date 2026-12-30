@@ -105,20 +105,32 @@ _MODELS: dict[str, Any] = {
 _KIND_BY_DIFF_FIELD = {"quilt_smart_module": "qsm"}
 
 
-def _coalesce(kind: str, older: Any, newer: Any) -> Any:
-    """Combine two updates of one object into the update that stands for both.
+def _hold(kind: str, update: Any) -> SystemSnapshot | None:
+    """A scratch snapshot with only ``update``, which later ones can be merged into.
 
-    Uses the snapshot's own ``apply_*`` on a scratch snapshot holding ``older``, so the result
-    is what applying the two in turn would give: blocks the newer diff leaves out are kept,
-    each with its own date; a block is replaced only by a newer one; objects sent whole are
-    replaced, unless the newer copy is older.
+    Make it when the update arrives: it notes when that was, also on the update itself, if a report
+    is dated in the future.
     """
-    model = _MODELS[kind]
-    if not isinstance(older, model) or not isinstance(newer, model):
+    if not isinstance(update, _MODELS[kind]):
+        return None
+    held = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
+    attr = _SNAPSHOT_LISTS[kind]
+    setattr(held, attr, [update])
+    held._note_future_dates(attr, update)
+    held._note_state_receipt(attr, update)
+    return held
+
+
+def _coalesce(kind: str, held: SystemSnapshot | None, newer: Any) -> Any:
+    """Merge ``newer`` into ``held``; returns the update that stands for all of them.
+
+    Uses the snapshot's own ``apply_*``, so the result is what applying them in turn would give:
+    blocks the newer diff leaves out are kept, each with its own date; a block is replaced only by
+    a newer one; objects sent whole are replaced.
+    """
+    if held is None or not isinstance(newer, _MODELS[kind]):
         return newer
-    scratch = SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
-    setattr(scratch, _SNAPSHOT_LISTS[kind], [older])
-    return getattr(scratch, f"apply_{kind}")(newer)
+    return getattr(held, f"apply_{kind}")(newer)
 
 
 def _make_subscribe_request(topics: list[str]) -> notifier.SubscribeRequest:
@@ -183,6 +195,7 @@ class StreamEvent:
 @dataclass(slots=True)
 class _PendingDispatch:
     value: Any
+    held: SystemSnapshot | None  # see _hold
     callbacks: tuple[_AnyCallback, ...]
     task: asyncio.Task[None]
 
@@ -510,9 +523,13 @@ class NotifierStream:
                 existing.task.cancel()
                 # Diffs are sparse: the pending one may carry blocks this one doesn't, so
                 # combine them rather than drop it.
-                value = _coalesce(kind, existing.value, entity)
+                held = existing.held
+                value = _coalesce(kind, held, entity)
+            else:
+                held = _hold(kind, entity)
             self._pending_dispatches[key] = _PendingDispatch(
                 value=value,
+                held=held,
                 callbacks=tuple(self._update_callbacks[kind]),
                 task=asyncio.create_task(self._dispatch_debounced(key)),
             )

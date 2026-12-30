@@ -154,14 +154,14 @@ def test_apply_comfort_setting_replaces_and_reenriches_rooms() -> None:
     assert snap.spaces[0].active_comfort_setting_type == ComfortSettingType.AWAY
 
 
-def test_apply_ignores_an_older_copy() -> None:
+def test_last_update_to_arrive_wins_whatever_its_date() -> None:
     snap = _system()
     old = ComfortSetting.from_proto(_preset(18.0, 500))
     snap.apply_comfort_setting(old)
-    assert snap.comfort_settings[0].heating_setpoint_c == 20.0
+    assert snap.comfort_settings[0].heating_setpoint_c == 18.0
     old_loc = Location.from_proto(_location(True, 500))
     snap.apply_location(old_loc)
-    assert snap.locations[0].schedule_paused is False
+    assert snap.locations[0].schedule_paused is True
 
 
 def test_apply_location_updates_pause_and_timezone() -> None:
