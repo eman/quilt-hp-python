@@ -212,8 +212,8 @@ hold:
 - Device reports (state, presence, occupancy, …) are each compared by their own `updated_at`.
 - Controls and settings of rooms and devices come from the fetch, except a part that an `apply_*()`
   call changed after the fetch began. The later date then decides.
-- Presets, schedule days and weeks, locations and software updates always come from the fetch. A
-  change to one that arrives during a fetch can be missing until its next update or fetch.
+- Comfort settings, schedule days and weeks, locations and software updates always come from the
+  fetch. A change to one that arrives during a fetch can be missing until its next update or fetch.
 
 If updates arrive between `get_snapshot()` returning and you replacing your current snapshot, call
 `fresh.keep_newer_reports(current)` just before the swap; it follows the same rules.
@@ -223,8 +223,7 @@ For rooms, devices and sensors, the `apply_*()` methods compare each part by its
 is equal or later, or if either has none. A date never counts as later than when the client first
 received it, so a fast clock can't outrank later changes or reports. (Two reports with future dates
 received within a minute of each other go by their own dates, as either may have been sent first.)
-Presets, schedule days and
-weeks, locations and software updates are replaced by whichever update arrives last, whatever its
+Comfort settings, schedule days and weeks, locations and software updates are replaced by whichever update arrives last, whatever its
 date. The server's own dates (`controls_written_at`, `settings_written_at`, `updated_at`
 on presets, schedules, locations and software updates) are for information only: an automatic
 change, such as a room returning from Away, can bring back an old one.

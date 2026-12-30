@@ -102,8 +102,8 @@ _SENSOR_REPORT_FIELDS = (
 
 # For each entity list, the parts that are dated separately: (path to the date, fields it dates).
 # A fetch or a late stream update can return an older version of any one of them.
-# Lists not named here (presets, schedules, locations, software updates) hold objects that are sent
-# whole. They aren't compared: the last to arrive wins, and a fetch replaces them.
+# Lists not named here (comfort settings, schedules, locations, software updates) hold objects that
+# are sent whole. They aren't compared: the last to arrive wins, and a fetch replaces them.
 _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "spaces": (
         ("state.updated_at", ("state",)),
@@ -599,8 +599,8 @@ class SystemSnapshot:
         ``previous`` got them after this fetch began, from an update or a later fetch. The later
         date then decides. The same goes for a snapshot that didn't come from
         ``QuiltClient.get_snapshot()``, since it is not known when it was fetched.
-        Presets, schedules, locations and software updates always come from this snapshot, even
-        if an update changed them during the fetch.
+        Comfort settings, schedules, locations and software updates always come from this snapshot,
+        even if an update changed them during the fetch.
 
         The set of devices always comes from this snapshot, as does a device it reports with no
         state (offline).

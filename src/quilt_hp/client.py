@@ -362,7 +362,7 @@ class QuiltClient:
         delivered. Newer device reports, and changes to the controls and settings of rooms and
         devices that arrived during the fetch, are therefore kept if they were merged into any
         snapshot this client returned for the system and that you still hold, also after
-        ``invalidate_snapshot()`` (see ``SystemSnapshot.keep_newer_reports``). Presets,
+        ``invalidate_snapshot()`` (see ``SystemSnapshot.keep_newer_reports``). Comfort settings,
         schedules, locations and software updates always come from the fetch.
         """
         sid = await self._resolve_system_id(system_id)
