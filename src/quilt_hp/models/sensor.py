@@ -15,6 +15,7 @@ from datetime import datetime
 from typing import Any, NamedTuple, cast
 
 from quilt_hp.models._helpers import (
+    block_updated_at,
     enum_or,
     missing_blocks,
     present_submsg,
@@ -101,6 +102,10 @@ class RemoteSensor:
     unknown_control_mode: int = 0  # wire value of control_mode if not known here, else 0
     updated_at: datetime | None = None
     """When the readings were last published (``RemoteSensorState.updated_ts``)."""
+    controls_updated_at: datetime | None = None
+    """``controls.updated_ts``: when ``control_mode`` last changed."""
+    relationships_updated_at: datetime | None = None
+    """``relationships.updated_ts``: when the links to other objects last changed."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``state``, ``controls``, ``relationships``.
@@ -124,6 +129,8 @@ class RemoteSensor:
             measurement_changed_at=st.measurement_changed_at,
             sequence_number=st.sequence_number,
             updated_at=st.updated_at,
+            controls_updated_at=block_updated_at(proto, "controls"),
+            relationships_updated_at=block_updated_at(proto, "relationships"),
             missing_blocks=missing_blocks(proto, "state", "controls", "relationships"),
         )
 
@@ -156,6 +163,10 @@ class ControllerRemoteSensor:
     unknown_control_mode: int = 0  # wire value of control_mode if not known here, else 0
     updated_at: datetime | None = None
     """When the readings were last published (``RemoteSensorState.updated_ts``)."""
+    controls_updated_at: datetime | None = None
+    """``controls.updated_ts``: when ``control_mode`` last changed."""
+    relationships_updated_at: datetime | None = None
+    """``relationships.updated_ts``: when the links to other objects last changed."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``state``, ``controls``, ``relationships``.
@@ -179,5 +190,7 @@ class ControllerRemoteSensor:
             measurement_changed_at=st.measurement_changed_at,
             sequence_number=st.sequence_number,
             updated_at=st.updated_at,
+            controls_updated_at=block_updated_at(proto, "controls"),
+            relationships_updated_at=block_updated_at(proto, "relationships"),
             missing_blocks=missing_blocks(proto, "state", "controls", "relationships"),
         )

@@ -359,11 +359,13 @@ class QuiltClient:
         populate the cache for the default system).
 
         A fetch can overlap a stream update and return an older version than the stream
-        delivered. Newer device reports, and changes to the controls and settings of rooms and
-        devices that arrived during the fetch, are therefore kept if they were merged into any
-        snapshot this client returned for the system and that you still hold, also after
-        ``invalidate_snapshot()`` (see ``SystemSnapshot.keep_newer_reports``). Comfort settings,
-        schedules, locations and software updates always come from the fetch.
+        delivered. Newer device reports, and what changed during the fetch, are therefore kept if
+        they were merged into any snapshot this client returned for the system and that you still
+        hold, also after ``invalidate_snapshot()`` (see ``SystemSnapshot.keep_newer_reports``).
+        That covers added and removed objects, and the controls, settings and relationships of
+        rooms, devices and sensors. Changes to comfort settings, schedules, locations and software
+        updates are not kept: the fetch decides, but a software update that finished meanwhile
+        stays finished.
         """
         sid = await self._resolve_system_id(system_id)
 

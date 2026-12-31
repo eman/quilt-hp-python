@@ -393,6 +393,8 @@ class IndoorUnit:
     device's clock is fast). ``is_online`` then goes by this."""
     test_state_received_at: datetime | None = field(default=None, compare=False, repr=False)
     """The same for ``test_state``. ``effective_test_mode`` goes by both."""
+    relationships_updated_at: datetime | None = None
+    """``relationships.updated_ts``: when the links to other objects last changed."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``settings``, ``controls``, ``state``, ``relationships``.
@@ -787,6 +789,7 @@ def _idu_from_proto(proto: object, hw_map: dict[str, object] | None = None) -> I
         settings_written_at=written_at(p, "settings"),
         settings_updated_at=block_updated_at(p, "settings"),
         controls_updated_at=timestamp_or_none(getattr(controls, "updated_ts", None)),
+        relationships_updated_at=block_updated_at(p, "relationships"),
         missing_blocks=missing_blocks(p, "settings", "state", "relationships")
         | ({"controls"} if controls is None else frozenset()),
         **_hardware(hw_map, rel.hardware_id if rel is not None else ""),

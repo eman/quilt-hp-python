@@ -210,17 +210,20 @@ A refetch can overlap a stream update and return an older version than the strea
 hold:
 
 - Device reports (state, presence, occupancy, …) are each compared by their own `updated_at`.
-- Controls and settings of rooms and devices come from the fetch, except a part that an `apply_*()`
-  call changed after the fetch began. The later date then decides.
-- Comfort settings, schedule days and weeks, locations and software updates always come from the
-  fetch. A change to one that arrives during a fetch can be missing until its next update or fetch.
+- Controls, settings and relationships of rooms, devices and sensors come from the fetch, except a
+  part that an `apply_*()` call changed after the fetch began. The later date then decides.
+- Which objects there are also comes from the fetch, except ones that an `apply_*()` call added or
+  `remove()` dropped after the fetch began.
+- What comfort settings, schedule days and weeks, locations and software updates hold always comes
+  from the fetch. A change to one that arrives during a fetch can be missing until its next update
+  or fetch. Only a software update that finished meanwhile stays finished, as no update follows.
 
 If updates arrive between `get_snapshot()` returning and you replacing your current snapshot, call
 `fresh.keep_newer_reports(current)` just before the swap; it follows the same rules.
 
 For rooms, devices and sensors, the `apply_*()` methods compare each part by its own date too:
-`controls_updated_at`, `settings_updated_at` or the report's `updated_at`. An update wins if its date
-is equal or later, or if either has none. A date never counts as later than when the client first
+`controls_updated_at`, `settings_updated_at`, `relationships_updated_at` or the report's
+`updated_at`. An update wins if its date is equal or later, or if either has none. A date never counts as later than when the client first
 received it, so a fast clock can't outrank later changes or reports. (Two reports with future dates
 received within a minute of each other go by their own dates, as either may have been sent first.)
 Comfort settings, schedule days and weeks, locations and software updates are replaced by whichever update arrives last, whatever its
@@ -245,6 +248,7 @@ class Space:
     active_comfort_setting_type: ComfortSettingType | None  # resolved from controls.comfort_setting_id
     occupancy: SpaceOccupancy | None  # room auto-away decision; see SpaceOccupancy
     missing_blocks: frozenset[str]  # blocks the message left out, e.g. {"settings", "controls"}
+    relationships_updated_at: datetime | None  # date of the last change to the links (`relationships`)
 ```
 
 A single room or floor zone. `parent_space_id is None` for floor-level spaces; leaf rooms always have a parent.
@@ -354,6 +358,7 @@ class IndoorUnit:
     settings_updated_at: datetime | None     # date of the last settings change
     missing_blocks: frozenset[str]           # blocks the message left out (see Space)
     controls_updated_at: datetime | None     # date of the last controls change, by its author's clock
+    relationships_updated_at: datetime | None  # date of the last change to the links (`relationships`)
 ```
 
 `serial_number` is the hardware record's serial, which is the built-in Smart Module's
@@ -524,6 +529,7 @@ class OutdoorUnit:
     port_count: int | None  # how many indoor units it can serve
     manufactured_at: datetime | None
     created_at: datetime | None
+    relationships_updated_at: datetime | None  # date of the last change to the links (`relationships`)
 ```
 
 #### `OutdoorUnitPerformanceData`
@@ -600,6 +606,7 @@ class Controller:
     settings_updated_at: datetime | None     # date of the last settings change
     missing_blocks: frozenset[str]           # blocks the message left out (see Space)
     controls_updated_at: datetime | None     # date of the last controls change, by its author's clock
+    relationships_updated_at: datetime | None  # date of the last change to the links (`relationships`)
 ```
 
 Useful properties: `ambient_temperature_c` (→ `calibrated_ambient_c`, `None`
@@ -633,6 +640,7 @@ class QuiltSmartModule:
     local_comms_last_session_change: datetime | None
     local_comms_updated_at: datetime | None
     created_at: datetime | None
+    relationships_updated_at: datetime | None  # date of the last change to the links (`relationships`)
 ```
 
 The Smart Module built into an indoor unit (`IndoorUnit.qsm_id`).
@@ -679,6 +687,8 @@ class RemoteSensor:
     measurement_changed_at: datetime | None  # last new reading (app 1.0.35)
     sequence_number: int | None              # sensor report counter (app 1.0.35)
     updated_at: datetime | None              # when the readings were last published
+    controls_updated_at: datetime | None     # date of the last `control_mode` change
+    relationships_updated_at: datetime | None  # date of the last change to the links (`relationships`)
 ```
 
 ---
@@ -813,6 +823,8 @@ class ControllerRemoteSensor:
     measurement_changed_at: datetime | None  # last new reading (app 1.0.35)
     sequence_number: int | None              # sensor report counter (app 1.0.35)
     updated_at: datetime | None              # when the readings were last published
+    controls_updated_at: datetime | None     # date of the last `control_mode` change
+    relationships_updated_at: datetime | None  # date of the last change to the links (`relationships`)
 ```
 
 Temperature, humidity, battery, and signal data exposed by a controller when its remote-sensor mode is enabled.

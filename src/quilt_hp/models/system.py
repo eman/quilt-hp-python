@@ -100,6 +100,35 @@ _SENSOR_REPORT_FIELDS = (
     "sequence_number",
 )
 
+# The fields that ``relationships`` holds: links to other objects.
+_RELATIONSHIPS: dict[str, tuple[str, ...]] = {
+    "spaces": ("relationships_updated_at", "parent_space_id"),
+    "indoor_units": (
+        "relationships_updated_at",
+        "space_id",
+        "hardware_id",
+        "qsm_id",
+        "outdoor_unit_id",
+        "firmware_update_info_id",
+    ),
+    "outdoor_units": ("relationships_updated_at", "space_id", "firmware_update_info_id"),
+    "controllers": (
+        "relationships_updated_at",
+        "space_id",
+        "software_update_info_id",
+        "firmware_update_info_id",
+    ),
+    "quilt_smart_modules": (
+        "relationships_updated_at",
+        "software_update_info_id",
+        "firmware_update_info_id",
+    ),
+    "remote_sensors": ("relationships_updated_at", "indoor_unit_id"),
+    "controller_remote_sensors": ("relationships_updated_at", "controller_id"),
+}
+
+_SENSOR_CONTROLS = ("controls_updated_at", "control_mode", "unknown_control_mode")
+
 # For each entity list, the parts that are dated separately: (path to the date, fields it dates).
 # A fetch or a late stream update can return an older version of any one of them.
 # Lists not named here (comfort settings, schedules, locations, software updates) hold objects that
@@ -121,6 +150,7 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "settings_updated_at",
             ("settings_written_at", "settings_updated_at", "settings", "name"),
         ),
+        ("relationships_updated_at", _RELATIONSHIPS["spaces"]),
     ),
     "indoor_units": (
         # Reported independently: presence, for example, can be hours older or newer than state.
@@ -140,10 +170,12 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ),
         ("controls_updated_at", ("controls_written_at", "controls_updated_at", "controls")),
         ("settings_updated_at", ("settings_written_at", "settings_updated_at", "settings")),
+        ("relationships_updated_at", _RELATIONSHIPS["indoor_units"]),
     ),
     "outdoor_units": (
         ("state_updated_at", ("state_updated_at", "hvac_state", "unknown_hvac_state")),
         ("performance_data.updated_at", ("performance_data",)),
+        ("relationships_updated_at", _RELATIONSHIPS["outdoor_units"]),
     ),
     "controllers": (
         ("state_updated_at", _CONTROLLER_REPORT_FIELDS),
@@ -164,6 +196,7 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "settings_updated_at",
             ("settings_written_at", "settings_updated_at", "name", "description"),
         ),
+        ("relationships_updated_at", _RELATIONSHIPS["controllers"]),
     ),
     "quilt_smart_modules": (
         ("sensors.updated_at", ("sensors",)),
@@ -172,9 +205,18 @@ _DATED_PARTS: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("p2p_wifi.updated_at", ("p2p_wifi",)),
         ("local_comms_updated_at", _LOCAL_COMMS_FIELDS),
         ("controls_updated_at", ("controls_written_at", "controls_updated_at", "led_color_code")),
+        ("relationships_updated_at", _RELATIONSHIPS["quilt_smart_modules"]),
     ),
-    "remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
-    "controller_remote_sensors": (("updated_at", _SENSOR_REPORT_FIELDS),),
+    "remote_sensors": (
+        ("updated_at", _SENSOR_REPORT_FIELDS),
+        ("controls_updated_at", _SENSOR_CONTROLS),
+        ("relationships_updated_at", _RELATIONSHIPS["remote_sensors"]),
+    ),
+    "controller_remote_sensors": (
+        ("updated_at", _SENSOR_REPORT_FIELDS),
+        ("controls_updated_at", _SENSOR_CONTROLS),
+        ("relationships_updated_at", _RELATIONSHIPS["controller_remote_sensors"]),
+    ),
 }
 
 
@@ -185,50 +227,46 @@ _BLOCK_FIELDS: dict[str, dict[str, tuple[str, ...]]] = {
         "settings": ("settings", "name"),
         "controls": ("controls", "active_comfort_setting_type"),
         "state": ("state",),
-        "relationships": ("parent_space_id",),
+        "relationships": _RELATIONSHIPS["spaces"],
     },
     "indoor_units": {
         "settings": ("settings",),
         "controls": ("controls",),
         "state": ("state",),
-        "relationships": (
-            "space_id",
-            "hardware_id",
-            "qsm_id",
-            "outdoor_unit_id",
-            "firmware_update_info_id",
-        ),
+        "relationships": _RELATIONSHIPS["indoor_units"],
     },
     "outdoor_units": {
         "state": ("hvac_state", "unknown_hvac_state", "state_updated_at"),
-        "relationships": ("space_id", "firmware_update_info_id"),
+        "relationships": _RELATIONSHIPS["outdoor_units"],
     },
     "controllers": {
         "settings": ("name", "description"),
         "controls": ("remote_sensor_mode", "unknown_remote_sensor_mode"),
         "state": (*_CONTROLLER_REPORT_FIELDS, "state_empty"),
-        "relationships": ("space_id", "software_update_info_id", "firmware_update_info_id"),
+        "relationships": _RELATIONSHIPS["controllers"],
         "hosted_wifi_state": _CONTROLLER_WIFI_FIELDS,
         "local_comms_health": _LOCAL_COMMS_FIELDS,
     },
     "quilt_smart_modules": {
         "controls": ("led_color_code",),
-        "relationships": ("software_update_info_id", "firmware_update_info_id"),
+        "relationships": _RELATIONSHIPS["quilt_smart_modules"],
         "local_comms_health": _LOCAL_COMMS_FIELDS,
     },
     "remote_sensors": {
-        "controls": ("control_mode", "unknown_control_mode"),
+        "controls": _SENSOR_CONTROLS,
         "state": _SENSOR_REPORT_FIELDS,
-        "relationships": ("indoor_unit_id",),
+        "relationships": _RELATIONSHIPS["remote_sensors"],
     },
     "controller_remote_sensors": {
-        "controls": ("control_mode", "unknown_control_mode"),
+        "controls": _SENSOR_CONTROLS,
         "state": _SENSOR_REPORT_FIELDS,
-        "relationships": ("controller_id",),
+        "relationships": _RELATIONSHIPS["controller_remote_sensors"],
     },
 }
 
 _HARDWARE_FIELDS = ("model_sku", "serial_number", "firmware_version", "manufactured_at")
+# An indoor unit's, which belong to its ``hardware_id``.
+_INDOOR_HARDWARE_FIELDS = (*_HARDWARE_FIELDS, "unit_serial_number", "smart_module_serial_number")
 
 # Fields that are None when an update doesn't have them, and then keep their value: blocks that
 # parse to None, the dates of other blocks, and what only a full snapshot has (hardware).
@@ -251,9 +289,7 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
         "occupancy",
         "climate",
         "test_state",
-        *_HARDWARE_FIELDS,
-        "unit_serial_number",
-        "smart_module_serial_number",
+        *_INDOOR_HARDWARE_FIELDS,
         "created_at",
         "controls_written_at",
         "controls_updated_at",
@@ -291,7 +327,13 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
 _CONFIG_BLOCKS = {
     "controls_updated_at": "controls",
     "settings_updated_at": "settings",
+    "relationships_updated_at": "relationships",
 }
+
+# Stands for the object as a whole, in place of a path: when it was added or removed.
+_OBJECT = ""
+# Stands for everything in a software update record.
+_RECORD = "attributes"
 
 # Dates that lay in the future when we first got them, and when that was, by path.
 type _Received = Mapping[str, Mapping[datetime, datetime]]
@@ -366,6 +408,13 @@ def _newer_parts(
     return kept
 
 
+def _same_hardware(a: IndoorUnit, b: IndoorUnit) -> bool:
+    """True if both name the same hardware, in whichever form, or neither names any."""
+    if not a.hardware_id or not b.hardware_id:
+        return not a.hardware_id and not b.hardware_id
+    return not _id_variants(a.hardware_id).isdisjoint(_id_variants(b.hardware_id))
+
+
 def _merged[T](kind: str, previous: T, update: T, newer: dict[str, Any]) -> T:
     """``update`` with ``newer`` and what it lacks taken from ``previous``."""
     old, new = cast("Any", previous), cast("Any", update)
@@ -376,6 +425,14 @@ def _merged[T](kind: str, previous: T, update: T, newer: dict[str, Any]) -> T:
     if not getattr(new, "system_id", True):
         names.append("system_id")
     kept.update({name: getattr(old, name) for name in names})
+    if (
+        kind == "indoor_units"
+        and "relationships" not in new.missing_blocks
+        and not _same_hardware(old, new)
+    ):
+        # Whichever hardware ID is used, the other one's details don't belong to it.
+        source = old if "hardware_id" in newer else new
+        kept.update({name: getattr(source, name) for name in _INDOOR_HARDWARE_FIELDS})
     if new.missing_blocks:
         kept["missing_blocks"] = new.missing_blocks & old.missing_blocks
     return cast("T", replace(new, **kept)) if kept else update
@@ -452,8 +509,12 @@ class SystemSnapshot:
     )
     # ``time.monotonic()`` when the fetch began; None if this didn't come from the client.
     _fetch_started: float | None = field(default=None, init=False, repr=False, compare=False)
+    # When the lists of objects were last known to be complete: when the latest fetch among this one
+    # and those merged into it began. None if this didn't come from the client.
+    _lists_known_at: float | None = field(default=None, init=False, repr=False, compare=False)
     # When each part of the configuration was last known to be current, if later than the fetch:
-    # (list, object ID, path in ``_DATED_PARTS``) -> ``time.monotonic()``.
+    # (list, object ID, path in ``_DATED_PARTS``, ``_OBJECT`` or ``_RECORD``) -> ``time.monotonic()``.
+    # ``_OBJECT`` tells when the object was added or removed.
     _changed: dict[tuple[str, str, str], float] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
@@ -572,9 +633,14 @@ class SystemSnapshot:
             removed = set()
             self._removed = removed
         removed.add((kind, entity_id))
+        if getattr(self, "_changed", None) is None:
+            self._changed = {}
+        self._changed[attr, entity_id, _OBJECT] = time.monotonic()
         items = getattr(self, attr)
         kept = [item for item in items if item.id != entity_id]
         setattr(self, attr, kept)
+        if kind == "location":
+            self._set_timezone()
         if kind == "comfort_setting":
             # A room linked to the deleted preset no longer has its type (Away, Standby, …).
             for space in self.spaces:
@@ -595,18 +661,23 @@ class SystemSnapshot:
         it count.
 
         Each device report (state, presence, occupancy, …) is compared by its own timestamp.
-        Controls and settings of rooms and devices are taken from the fetch, unless
-        ``previous`` got them after this fetch began, from an update or a later fetch. The later
-        date then decides. The same goes for a snapshot that didn't come from
+        Controls, settings and relationships of rooms, devices and sensors are taken from the
+        fetch, unless ``previous`` got them after this fetch began, from an update or a later
+        fetch. The later date then decides. The same goes for a snapshot that didn't come from
         ``QuiltClient.get_snapshot()``, since it is not known when it was fetched.
-        Comfort settings, schedules, locations and software updates always come from this snapshot,
-        even if an update changed them during the fetch.
+        What comfort settings, schedules, locations and software updates hold always comes from
+        this snapshot, even if an update changed them during the fetch. One exception: a software
+        update that ``previous`` learned is finished after this fetch began stays finished.
 
-        The set of devices always comes from this snapshot, as does a device it reports with no
-        state (offline).
+        Which objects there are also comes from this snapshot, except ones that ``previous`` added
+        or removed after this fetch began, by an update, ``remove()`` or a later fetch. If it is not
+        known whether that was after this fetch began, this snapshot decides. A device it reports
+        with no state is offline, whatever ``previous`` has.
         """
         if previous is self:
             return
+        self._keep_newer_objects(previous)
+        self._keep_finished_updates(previous)
         for kind, parts in _DATED_PARTS.items():
             config = [path for path, _ in parts if path in _CONFIG_BLOCKS]
             old = {entity.id: entity for entity in getattr(previous, kind)}
@@ -632,11 +703,80 @@ class SystemSnapshot:
                     received=self._received_dates(kind, entity.id),
                     skip=skip,
                 )
+                if "hardware_id" in newer and not _same_hardware(old[entity.id], entity):
+                    # The fetched details are those of the other hardware.
+                    newer |= {n: getattr(old[entity.id], n) for n in _INDOOR_HARDWARE_FIELDS}
                 if newer:
                     entities[i] = replace(entity, **newer)
                 self._note_state_receipt(kind, entities[i])
         for space in self.spaces:
             self.enrich_space(space)
+
+    def _keep_newer_objects(self, previous: SystemSnapshot) -> None:
+        """Add and remove what ``previous`` did after our fetch began: see above."""
+        lists_known = [
+            t for t in (self._lists_known_at, previous._lists_known_at) if t is not None
+        ]
+        for kind, attr in _SNAPSHOT_LISTS.items():
+            entities = getattr(self, attr)
+            ours = {entity.id for entity in entities}
+            theirs = {entity.id: entity for entity in getattr(previous, attr)}
+            gone = {entity_id for of, entity_id in previous._removed if of == kind}
+            added, dropped = [], set()
+            for entity_id in dict.fromkeys([*ours, *theirs, *gone]):
+                key = (attr, entity_id, _OBJECT)
+                known, at = self._existence_known_at(key), previous._existence_known_at(key)
+                if self._lists_known_at is None or known is None or at is None:
+                    continue
+                if at >= known:
+                    if at > max(lists_known):  # for a fetch that overlaps this one
+                        self._changed[key] = at
+                    if entity_id in ours and entity_id not in theirs:
+                        dropped.add(entity_id)
+                    elif entity_id in theirs and entity_id not in ours:
+                        # A copy: later updates to one snapshot must not change the other.
+                        added.append(replace(theirs[entity_id]))
+                        self._removed.discard((kind, entity_id))
+                        continue
+                if entity_id not in ours:
+                    gone.add(entity_id)
+            if added or dropped:
+                setattr(self, attr, [e for e in entities if e.id not in dropped] + added)
+                if attr == "locations":
+                    self._set_timezone()
+            # An update that was in flight when the object was removed can still arrive.
+            have = {entity.id for entity in getattr(self, attr)}
+            self._removed |= {(kind, entity_id) for entity_id in (gone | dropped) - have}
+        if self._lists_known_at is not None:
+            self._lists_known_at = max(lists_known)
+
+    def _keep_finished_updates(self, previous: SystemSnapshot) -> None:
+        """Keep "nothing pending" where ``previous`` learned it after our fetch began.
+
+        No more updates follow that record, so if the fetch undid it, the software update would look
+        pending until the next fetch. Other changes are soon followed by another update. If a later
+        fetch found something pending, that counts instead.
+        """
+        if self._fetch_started is None:
+            return
+        old = {info.id: info for info in previous.software_update_infos}
+        for i, info in enumerate(self.software_update_infos):
+            if (held := old.get(info.id)) is None:
+                continue
+            key = ("software_update_infos", info.id, _RECORD)
+            known, at = self._known_at(key), previous._known_at(key)
+            if known is not None and at is not None and at >= known:
+                self._changed[key] = at
+                if held._nothing_pending != info._nothing_pending:
+                    self.software_update_infos[i] = replace(held)
+
+    def _existence_known_at(self, key: tuple[str, str, str]) -> float | None:
+        """When we last learned whether this object exists, or None if that isn't known."""
+        known = (self._changed.get(key), self._lists_known_at)
+        return max((t for t in known if t is not None), default=None)
+
+    def _set_timezone(self) -> None:
+        self.timezone = self.locations[0].timezone if self.locations else None
 
     def _may_be_outdated(self, previous: SystemSnapshot, key: tuple[str, str, str]) -> bool:
         """True if ``previous`` may have got this part of the configuration after our fetch began.
@@ -658,7 +798,7 @@ class SystemSnapshot:
 
     def _mark_fetched(self, started: float) -> None:
         """Note that the client fetched this snapshot, beginning at ``started``."""
-        self._fetch_started = started
+        self._fetch_started = self._lists_known_at = started
         # Changes made during the fetch may be missing from it, so they count as later.
         began = datetime.now(UTC) - timedelta(seconds=time.monotonic() - started)
         for kind in _DATED_PARTS:
@@ -733,6 +873,12 @@ class SystemSnapshot:
             block = _CONFIG_BLOCKS.get(path)
             if block is not None and block not in missing and path not in kept:
                 self._changed[attr, entity.id, path] = time.monotonic()
+        if attr == "software_update_infos":
+            key = (attr, entity.id, _RECORD)
+            if entity._nothing_pending:
+                self._changed[key] = time.monotonic()
+            else:  # may be an old one that arrived late, so it must not outrank a fetch
+                self._changed.pop(key, None)
 
     def _apply[T](self, kind: str, entity: T) -> T:
         """Merge (or add) an update; returns the object as the snapshot now has it.
@@ -770,6 +916,7 @@ class SystemSnapshot:
         self._note_future_dates(attr, entity)
         self._note_state_receipt(attr, entity)
         self._note_changes(attr, entity, {})
+        self._changed[attr, entity_id, _OBJECT] = time.monotonic()
         items.append(entity)
         return entity
 
@@ -847,7 +994,7 @@ class SystemSnapshot:
         """Patch a stream-updated location (sent whole), e.g. schedules paused or resumed."""
         result = self._apply("location", location)
         if self.locations:
-            self.timezone = self.locations[0].timezone
+            self._set_timezone()
         return result
 
     def odu_for_idu(self, idu: IndoorUnit) -> OutdoorUnit | None:

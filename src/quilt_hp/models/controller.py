@@ -142,6 +142,8 @@ class Controller:
     state_received_at: datetime | None = field(default=None, compare=False, repr=False)
     """When the snapshot first got the current state, if the state is dated later than that (the
     device's clock is fast). ``is_online`` then goes by this."""
+    relationships_updated_at: datetime | None = None
+    """``relationships.updated_ts``: when the links to other objects last changed."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``settings``, ``controls``, ``state``, ``relationships``, ``hosted_wifi_state``, ``local_comms_health``.
@@ -316,6 +318,7 @@ class Controller:
             ),
             local_comms_last_session_change=local_comms_last_session_change(lc),
             local_comms_updated_at=timestamp_or_none(getattr(lc, "updated_ts", None)),
+            relationships_updated_at=block_updated_at(proto, "relationships"),
             missing_blocks=missing_blocks(
                 proto,
                 "settings",

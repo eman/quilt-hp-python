@@ -211,6 +211,8 @@ class Space:
     """``header.updated_ts`` of the last update with settings."""
     settings_updated_at: datetime | None = None
     """``settings.updated_ts``: the date of the last settings change."""
+    relationships_updated_at: datetime | None = None
+    """``relationships.updated_ts``: when the links to other objects last changed."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``settings``, ``controls``, ``state``, ``relationships``.
@@ -383,6 +385,7 @@ def _space_from_proto(proto: object) -> Space:
         settings_written_at=written_at(p, "settings"),
         settings_updated_at=block_updated_at(p, "settings"),
         controls_updated_at=timestamp_or_none(getattr(c, "updated_ts", None)),
+        relationships_updated_at=block_updated_at(p, "relationships"),
         missing_blocks=missing_blocks(p, "settings", "state", "relationships")
         | ({"controls"} if c is None else frozenset()),
     )
