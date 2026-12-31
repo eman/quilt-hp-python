@@ -265,6 +265,8 @@ _BLOCK_FIELDS: dict[str, dict[str, tuple[str, ...]]] = {
 }
 
 _HARDWARE_FIELDS = ("model_sku", "serial_number", "firmware_version", "manufactured_at")
+# An indoor unit's, which belong to its ``hardware_id``.
+_INDOOR_HARDWARE_FIELDS = (*_HARDWARE_FIELDS, "unit_serial_number", "smart_module_serial_number")
 
 # Fields that are None when an update doesn't have them, and then keep their value: blocks that
 # parse to None, the dates of other blocks, and what only a full snapshot has (hardware).
@@ -287,9 +289,7 @@ _KEPT_IF_NONE: dict[str, tuple[str, ...]] = {
         "occupancy",
         "climate",
         "test_state",
-        *_HARDWARE_FIELDS,
-        "unit_serial_number",
-        "smart_module_serial_number",
+        *_INDOOR_HARDWARE_FIELDS,
         "created_at",
         "controls_written_at",
         "controls_updated_at",
@@ -684,6 +684,9 @@ class SystemSnapshot:
                     received=self._received_dates(kind, entity.id),
                     skip=skip,
                 )
+                if "hardware_id" in newer and newer["hardware_id"] != entity.hardware_id:
+                    # The fetched details are those of the other hardware.
+                    newer |= {n: getattr(old[entity.id], n) for n in _INDOOR_HARDWARE_FIELDS}
                 if newer:
                     entities[i] = replace(entity, **newer)
                 self._note_state_receipt(kind, entities[i])

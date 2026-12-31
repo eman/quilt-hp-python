@@ -957,3 +957,19 @@ def test_a_change_during_a_fetch_counts_even_if_the_held_snapshot_is_of_unknown_
     _remove_all(held)
     fresh.keep_newer_reports(held)
     assert _ids(fresh) == NONE
+
+
+def test_hardware_details_stay_with_their_hardware_id() -> None:
+    now = time.monotonic()
+    snaps = []
+    for n, at in ((1, T0), (2, LATER)):
+        system = _system(n, at, at)
+        hardware = system.indoor_unit_hardware.add()
+        hardware.header.object_id = f"hardware {n}"
+        hardware.attributes.serial_number = f"serial {n}"
+        snaps.append(_fetched(SystemSnapshot.from_proto(system), now - 3 + n))
+    earlier, later = snaps
+    assert earlier.indoor_units[0].serial_number == "serial 1"
+    earlier.keep_newer_reports(later)
+    unit = earlier.indoor_units[0]
+    assert (unit.hardware_id, unit.serial_number) == ("hardware 2", "serial 2")
