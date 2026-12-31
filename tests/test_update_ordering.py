@@ -959,20 +959,52 @@ def test_a_change_during_a_fetch_counts_even_if_the_held_snapshot_is_of_unknown_
     assert _ids(fresh) == NONE
 
 
+def _with_hardware(n: int, at: datetime, prefix: str = "") -> hds.HomeDatastoreSystem:
+    system = _system(n, at, at)
+    system.indoor_units[0].relationships.hardware_id = f"{prefix}hardware {n}"
+    hardware = system.indoor_unit_hardware.add()
+    hardware.header.object_id = f"hardware {n}"
+    hardware.attributes.serial_number = f"serial {n}"
+    return system
+
+
+def _hardware(snap: SystemSnapshot) -> tuple[str | None, str | None]:
+    return snap.indoor_units[0].hardware_id, snap.indoor_units[0].serial_number
+
+
 def test_hardware_details_stay_with_their_hardware_id() -> None:
     now = time.monotonic()
-    snaps = []
-    for n, at in ((1, T0), (2, LATER)):
-        system = _system(n, at, at)
-        hardware = system.indoor_unit_hardware.add()
-        hardware.header.object_id = f"hardware {n}"
-        hardware.attributes.serial_number = f"serial {n}"
-        snaps.append(_fetched(SystemSnapshot.from_proto(system), now - 3 + n))
-    earlier, later = snaps
-    assert earlier.indoor_units[0].serial_number == "serial 1"
+    earlier = _fetched(SystemSnapshot.from_proto(_with_hardware(1, T0)), now - 2)
+    later = _fetched(SystemSnapshot.from_proto(_with_hardware(2, LATER)), now - 1)
+    assert _hardware(earlier) == ("hardware 1", "serial 1")
     earlier.keep_newer_reports(later)
-    unit = earlier.indoor_units[0]
-    assert (unit.hardware_id, unit.serial_number) == ("hardware 2", "serial 2")
+    assert _hardware(earlier) == ("hardware 2", "serial 2")
+
+
+def test_replaced_hardware_does_not_keep_the_old_details() -> None:
+    """Updates come without details, so those of the new hardware are unknown until a fetch."""
+    current = SystemSnapshot.from_proto(_with_hardware(1, T0))
+    current.apply_indoor_unit(IndoorUnit.from_proto(_with_hardware(2, LATER).indoor_units[0]))
+    assert _hardware(current) == ("hardware 2", None)
+
+
+def test_late_unit_from_another_snapshot_does_not_change_the_hardware_details() -> None:
+    current = SystemSnapshot.from_proto(_with_hardware(2, LATER))
+    current.apply_indoor_unit(SystemSnapshot.from_proto(_with_hardware(1, T0)).indoor_units[0])
+    assert _hardware(current) == ("hardware 2", "serial 2")
+
+
+def test_the_same_hardware_named_in_another_form_keeps_its_details() -> None:
+    now = time.monotonic()
+    named = _with_hardware(1, LATER, prefix="indoor_unit_hardware/").indoor_units[0]
+    held = _fetched(SystemSnapshot.from_proto(_with_hardware(1, T0)), now - 1)
+    held.apply_indoor_unit(IndoorUnit.from_proto(named))
+    assert _hardware(held) == ("indoor_unit_hardware/hardware 1", "serial 1")
+
+    held.indoor_units[0].serial_number = None
+    fresh = _fetched(SystemSnapshot.from_proto(_with_hardware(1, T0)), now - 2)
+    fresh.keep_newer_reports(held)
+    assert _hardware(fresh) == ("indoor_unit_hardware/hardware 1", "serial 1")
 
 
 def _finished() -> SoftwareUpdateInfo:

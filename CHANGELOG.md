@@ -18,6 +18,8 @@
   disappears.** A late update can't bring back an object that was deleted before the fetch either.
 - A late update or an overlapping fetch no longer undoes a newer change to the links between objects,
   such as the room an indoor unit belongs to, or to a remote sensor's `control_mode`.
+- An indoor unit whose hardware was replaced no longer shows the old hardware's serial number, model
+  and firmware beside the new `hardware_id`. They are None until the next fetch.
 - A software update that finishes during a fetch no longer shows as pending again. (#74)
 
 ### Changed

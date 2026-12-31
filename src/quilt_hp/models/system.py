@@ -408,6 +408,13 @@ def _newer_parts(
     return kept
 
 
+def _same_hardware(a: IndoorUnit, b: IndoorUnit) -> bool:
+    """True if both name the same hardware, in whichever form, or neither names any."""
+    if not a.hardware_id or not b.hardware_id:
+        return not a.hardware_id and not b.hardware_id
+    return not _id_variants(a.hardware_id).isdisjoint(_id_variants(b.hardware_id))
+
+
 def _merged[T](kind: str, previous: T, update: T, newer: dict[str, Any]) -> T:
     """``update`` with ``newer`` and what it lacks taken from ``previous``."""
     old, new = cast("Any", previous), cast("Any", update)
@@ -418,6 +425,14 @@ def _merged[T](kind: str, previous: T, update: T, newer: dict[str, Any]) -> T:
     if not getattr(new, "system_id", True):
         names.append("system_id")
     kept.update({name: getattr(old, name) for name in names})
+    if (
+        kind == "indoor_units"
+        and "relationships" not in new.missing_blocks
+        and not _same_hardware(old, new)
+    ):
+        # Whichever hardware ID is used, the other one's details don't belong to it.
+        source = old if "hardware_id" in newer else new
+        kept.update({name: getattr(source, name) for name in _INDOOR_HARDWARE_FIELDS})
     if new.missing_blocks:
         kept["missing_blocks"] = new.missing_blocks & old.missing_blocks
     return cast("T", replace(new, **kept)) if kept else update
@@ -688,7 +703,7 @@ class SystemSnapshot:
                     received=self._received_dates(kind, entity.id),
                     skip=skip,
                 )
-                if "hardware_id" in newer and newer["hardware_id"] != entity.hardware_id:
+                if "hardware_id" in newer and not _same_hardware(old[entity.id], entity):
                     # The fetched details are those of the other hardware.
                     newer |= {n: getattr(old[entity.id], n) for n in _INDOOR_HARDWARE_FIELDS}
                 if newer:
