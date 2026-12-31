@@ -83,6 +83,12 @@ class SoftwareUpdateInfo:
     attributes_updated_at: datetime | None = None
     """``attributes.updated_ts``; None for an idle record, which is sent empty."""
 
+    @property
+    def _nothing_pending(self) -> bool:
+        """True for the empty record that is sent once an update has finished."""
+        idle = (SoftwareUpdateState.UNSPECIFIED, SoftwareUpdateState.IDLE)
+        return not self.target_version and self.state in idle
+
     @classmethod
     def from_proto(cls, proto: object) -> SoftwareUpdateInfo:
         """Construct from a protobuf SoftwareUpdateInfo message."""

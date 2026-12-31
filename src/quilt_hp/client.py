@@ -364,7 +364,8 @@ class QuiltClient:
         hold, also after ``invalidate_snapshot()`` (see ``SystemSnapshot.keep_newer_reports``).
         That covers added and removed objects, and the controls, settings and relationships of
         rooms, devices and sensors. Changes to comfort settings, schedules, locations and software
-        updates are not kept: the fetch decides.
+        updates are not kept: the fetch decides, but a software update that finished meanwhile
+        stays finished.
         """
         sid = await self._resolve_system_id(system_id)
 

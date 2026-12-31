@@ -973,3 +973,54 @@ def test_hardware_details_stay_with_their_hardware_id() -> None:
     earlier.keep_newer_reports(later)
     unit = earlier.indoor_units[0]
     assert (unit.hardware_id, unit.serial_number) == ("hardware 2", "serial 2")
+
+
+def _finished() -> SoftwareUpdateInfo:
+    return SoftwareUpdateInfo.from_proto(
+        hds.SoftwareUpdateInfo(header=hds.EntityMetadata(object_id="x"))
+    )
+
+
+def _target(snap: SystemSnapshot) -> str:
+    return snap.software_update_infos[0].target_version
+
+
+async def test_software_update_that_finishes_during_a_fetch_stays_finished() -> None:
+    current = _snapshot(1, T0, T0)
+    fresh = await _refetch(
+        current,
+        _snapshot(1, T0, T0),
+        during=lambda: current.apply_software_update_info(_finished()),
+    )
+    assert _target(fresh) == ""
+    fresh.apply_software_update_info(_snapshot(2, LATER, LATER).software_update_infos[0])
+    assert _target(fresh) == "v2"
+    assert _target(current) == ""
+
+
+async def test_a_later_fetch_can_show_a_new_software_update() -> None:
+    current = _snapshot(1, T0, T0)
+    current.apply_software_update_info(_finished())
+    assert _target(await _refetch(current, _snapshot(2, LATER, LATER))) == "v2"
+
+
+def test_finished_software_update_is_passed_on_to_overlapping_fetches() -> None:
+    now = time.monotonic()
+    held, first, second = (_fetched(_snapshot(1, T0, T0), now - n) for n in (3, 2, 1))
+    held.apply_software_update_info(_finished())
+    first.keep_newer_reports(held)
+    second.keep_newer_reports(first)
+    assert _target(second) == ""
+
+
+@pytest.mark.parametrize("finished_is_later", [True, False])
+def test_the_later_fetch_decides_whether_a_software_update_is_finished(
+    finished_is_later: bool,
+) -> None:
+    now = time.monotonic()
+    idle = _snapshot(1, T0, T0)
+    idle.software_update_infos = [_finished()]
+    held = _fetched(idle, now - (1 if finished_is_later else 3))
+    fresh = _fetched(_snapshot(1, T0, T0), now - 2)
+    fresh.keep_newer_reports(held)
+    assert _target(fresh) == ("" if finished_is_later else "v1")

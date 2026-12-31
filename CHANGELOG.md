@@ -18,12 +18,14 @@
   disappears.** A late update can't bring back an object that was deleted before the fetch either.
 - A late update or an overlapping fetch no longer undoes a newer change to the links between objects,
   such as the room an indoor unit belongs to, or to a remote sensor's `control_mode`.
+- A software update that finishes during a fetch no longer shows as pending again. (#74)
 
 ### Changed
 - Stream updates to the controls, settings and relationships of rooms, devices and sensors are
   ordered by the date of the changed part itself, not the header's.
 - Comfort settings, schedule days and weeks, locations and software updates are no longer compared
-  by date. The update that arrives last wins, and a fetch replaces them.
+  by date. The update that arrives last wins, and a fetch replaces them, except that a software update that finished
+  during the fetch stays finished.
 - New fields say when a part was last changed: `settings_updated_at` on rooms, indoor units and
   Dials, `attributes_updated_at` on comfort settings, locations and software updates,
   `controls_updated_at` on locations and remote sensors, and `relationships_updated_at` on rooms,

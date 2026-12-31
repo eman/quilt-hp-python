@@ -216,7 +216,7 @@ hold:
   `remove()` dropped after the fetch began.
 - What comfort settings, schedule days and weeks, locations and software updates hold always comes
   from the fetch. A change to one that arrives during a fetch can be missing until its next update
-  or fetch.
+  or fetch. Only a software update that finished meanwhile stays finished, as no update follows.
 
 If updates arrive between `get_snapshot()` returning and you replacing your current snapshot, call
 `fresh.keep_newer_reports(current)` just before the swap; it follows the same rules.
