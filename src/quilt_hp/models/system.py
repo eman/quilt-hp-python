@@ -739,21 +739,20 @@ class SystemSnapshot:
         """Keep "nothing pending" where ``previous`` learned it after our fetch began.
 
         No more updates follow that record, so if the fetch undid it, the software update would look
-        pending until the next fetch. Other changes are soon followed by another update.
+        pending until the next fetch. Other changes are soon followed by another update. If a later
+        fetch found something pending, that counts instead.
         """
         if self._fetch_started is None:
             return
-        attr = "software_update_infos"
         old = {info.id: info for info in previous.software_update_infos}
         for i, info in enumerate(self.software_update_infos):
-            held = old.get(info.id)
-            if held is None or not held._nothing_pending:
+            if (held := old.get(info.id)) is None:
                 continue
-            key = (attr, info.id, _RECORD)
+            key = ("software_update_infos", info.id, _RECORD)
             known, at = self._known_at(key), previous._known_at(key)
             if known is not None and at is not None and at >= known:
                 self._changed[key] = at
-                if not info._nothing_pending:
+                if held._nothing_pending != info._nothing_pending:
                     self.software_update_infos[i] = replace(held)
 
     def _existence_known_at(self, key: tuple[str, str, str]) -> float | None:
@@ -860,7 +859,11 @@ class SystemSnapshot:
             if block is not None and block not in missing and path not in kept:
                 self._changed[attr, entity.id, path] = time.monotonic()
         if attr == "software_update_infos":
-            self._changed[attr, entity.id, _RECORD] = time.monotonic()
+            key = (attr, entity.id, _RECORD)
+            if entity._nothing_pending:
+                self._changed[key] = time.monotonic()
+            else:  # may be an old one that arrived late, so it must not outrank a fetch
+                self._changed.pop(key, None)
 
     def _apply[T](self, kind: str, entity: T) -> T:
         """Merge (or add) an update; returns the object as the snapshot now has it.

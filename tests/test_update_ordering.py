@@ -1024,3 +1024,27 @@ def test_the_later_fetch_decides_whether_a_software_update_is_finished(
     fresh = _fetched(_snapshot(1, T0, T0), now - 2)
     fresh.keep_newer_reports(held)
     assert _target(fresh) == ("" if finished_is_later else "v1")
+
+
+@pytest.mark.parametrize("finished_first", [True, False])
+def test_a_new_software_update_in_a_later_fetch_beats_an_earlier_finish(
+    finished_first: bool,
+) -> None:
+    now = time.monotonic()
+    fresh = _fetched(_snapshot(1, T0, T0), now - 3)
+    finished = _fetched(_snapshot(1, T0, T0), now - 4)
+    finished.apply_software_update_info(_finished())
+    finished._changed["software_update_infos", "x", "attributes"] = now - 2
+    later = _fetched(_snapshot(2, LATER, LATER), now - 1)
+    for held in (finished, later) if finished_first else (later, finished):
+        fresh.keep_newer_reports(held)
+    assert _target(fresh) != ""
+
+
+async def test_late_pending_update_does_not_undo_a_fetched_finish() -> None:
+    current = _snapshot(1, T0, T0)
+    reply = _snapshot(1, T0, T0)
+    reply.software_update_infos = [_finished()]
+    late = _snapshot(1, T0, T0).software_update_infos[0]
+    fresh = await _refetch(current, reply, during=lambda: current.apply_software_update_info(late))
+    assert _target(fresh) == ""
