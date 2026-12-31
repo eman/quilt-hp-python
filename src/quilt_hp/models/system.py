@@ -653,8 +653,8 @@ class SystemSnapshot:
 
         Which objects there are also comes from this snapshot, except ones that ``previous`` added
         or removed after this fetch began, by an update, ``remove()`` or a later fetch. If it is not
-        known when either was fetched, this snapshot decides. A device it reports with no state is
-        offline, whatever ``previous`` has.
+        known whether that was after this fetch began, this snapshot decides. A device it reports
+        with no state is offline, whatever ``previous`` has.
         """
         if previous is self:
             return

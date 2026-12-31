@@ -896,9 +896,10 @@ def test_a_snapshot_of_unknown_age_decides_which_objects_there_are() -> None:
 
 async def test_removed_preset_no_longer_types_its_room() -> None:
     system = _system(1, T0, T0)
-    system.spaces[0].controls.comfort_setting_id = "x"
+    system.spaces[0].controls.comfort_setting_id_string = "x"
     system.comfort_settings[0].attributes.type = ComfortSettingType.AWAY  # type: ignore[assignment]
     current = SystemSnapshot.from_proto(system)
+    assert current.spaces[0].active_comfort_setting_type is ComfortSettingType.AWAY
     fresh = await _refetch(
         current,
         SystemSnapshot.from_proto(system),
@@ -948,3 +949,11 @@ async def test_no_timezone_without_locations() -> None:
     )
     assert current.timezone is None
     assert fresh.timezone is None
+
+
+def test_a_change_during_a_fetch_counts_even_if_the_held_snapshot_is_of_unknown_age() -> None:
+    held = _snapshot(1, T0, T0)
+    fresh = _fetched(_snapshot(1, T0, T0), time.monotonic())
+    _remove_all(held)
+    fresh.keep_newer_reports(held)
+    assert _ids(fresh) == NONE
