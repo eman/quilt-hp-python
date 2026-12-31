@@ -492,6 +492,9 @@ class SystemSnapshot:
     )
     # ``time.monotonic()`` when the fetch began; None if this didn't come from the client.
     _fetch_started: float | None = field(default=None, init=False, repr=False, compare=False)
+    # When the lists of objects were last known to be complete: when the latest fetch among this one
+    # and those merged into it began. None if this didn't come from the client.
+    _lists_known_at: float | None = field(default=None, init=False, repr=False, compare=False)
     # When each part of the configuration was last known to be current, if later than the fetch:
     # (list, object ID, path in ``_DATED_PARTS`` or ``_OBJECT``) -> ``time.monotonic()``.
     # ``_OBJECT`` tells when the object was added or removed.
@@ -619,6 +622,8 @@ class SystemSnapshot:
         items = getattr(self, attr)
         kept = [item for item in items if item.id != entity_id]
         setattr(self, attr, kept)
+        if kind == "location":
+            self._set_timezone()
         if kind == "comfort_setting":
             # A room linked to the deleted preset no longer has its type (Away, Standby, …).
             for space in self.spaces:
@@ -687,6 +692,9 @@ class SystemSnapshot:
 
     def _keep_newer_objects(self, previous: SystemSnapshot) -> None:
         """Add and remove what ``previous`` did after our fetch began: see above."""
+        lists_known = [
+            t for t in (self._lists_known_at, previous._lists_known_at) if t is not None
+        ]
         for kind, attr in _SNAPSHOT_LISTS.items():
             entities = getattr(self, attr)
             ours = {entity.id for entity in entities}
@@ -695,25 +703,38 @@ class SystemSnapshot:
             added, dropped = [], set()
             for entity_id in dict.fromkeys([*ours, *theirs, *gone]):
                 key = (attr, entity_id, _OBJECT)
-                known, at = self._known_at(key), previous._known_at(key)
-                if self._fetch_started is None or known is None or at is None or at < known:
+                known, at = self._existence_known_at(key), previous._existence_known_at(key)
+                if self._lists_known_at is None or known is None or at is None:
                     continue
-                # We have this as of then too, for a fetch that overlaps this one.
-                self._changed[key] = at
-                if entity_id in ours and entity_id not in theirs:
-                    dropped.add(entity_id)
-                elif entity_id in theirs and entity_id not in ours:
-                    # A copy: later updates to one snapshot must not change the other.
-                    added.append(replace(theirs[entity_id]))
-                    self._removed.discard((kind, entity_id))
+                if at >= known:
+                    if at > max(lists_known):  # for a fetch that overlaps this one
+                        self._changed[key] = at
+                    if entity_id in ours and entity_id not in theirs:
+                        dropped.add(entity_id)
+                    elif entity_id in theirs and entity_id not in ours:
+                        # A copy: later updates to one snapshot must not change the other.
+                        added.append(replace(theirs[entity_id]))
+                        self._removed.discard((kind, entity_id))
+                        continue
+                if entity_id not in ours:
+                    gone.add(entity_id)
             if added or dropped:
-                entities = [e for e in entities if e.id not in dropped] + added
-                setattr(self, attr, entities)
-                if attr == "locations" and entities:
-                    self.timezone = entities[0].timezone
+                setattr(self, attr, [e for e in entities if e.id not in dropped] + added)
+                if attr == "locations":
+                    self._set_timezone()
             # An update that was in flight when the object was removed can still arrive.
-            have = {entity.id for entity in entities}
-            self._removed |= {(kind, entity_id) for entity_id in gone - have}
+            have = {entity.id for entity in getattr(self, attr)}
+            self._removed |= {(kind, entity_id) for entity_id in (gone | dropped) - have}
+        if self._lists_known_at is not None:
+            self._lists_known_at = max(lists_known)
+
+    def _existence_known_at(self, key: tuple[str, str, str]) -> float | None:
+        """When we last learned whether this object exists, or None if that isn't known."""
+        known = (self._changed.get(key), self._lists_known_at)
+        return max((t for t in known if t is not None), default=None)
+
+    def _set_timezone(self) -> None:
+        self.timezone = self.locations[0].timezone if self.locations else None
 
     def _may_be_outdated(self, previous: SystemSnapshot, key: tuple[str, str, str]) -> bool:
         """True if ``previous`` may have got this part of the configuration after our fetch began.
@@ -729,16 +750,13 @@ class SystemSnapshot:
         return True
 
     def _known_at(self, key: tuple[str, str, str]) -> float | None:
-        """When we last got this part of the configuration, or None if that isn't known.
-
-        For ``_OBJECT``: when we last learned whether the object exists.
-        """
+        """When we last got this part of the configuration, or None if that isn't known."""
         known = (self._changed.get(key), self._fetch_started)
         return max((t for t in known if t is not None), default=None)
 
     def _mark_fetched(self, started: float) -> None:
         """Note that the client fetched this snapshot, beginning at ``started``."""
-        self._fetch_started = started
+        self._fetch_started = self._lists_known_at = started
         # Changes made during the fetch may be missing from it, so they count as later.
         began = datetime.now(UTC) - timedelta(seconds=time.monotonic() - started)
         for kind in _DATED_PARTS:
@@ -928,7 +946,7 @@ class SystemSnapshot:
         """Patch a stream-updated location (sent whole), e.g. schedules paused or resumed."""
         result = self._apply("location", location)
         if self.locations:
-            self.timezone = self.locations[0].timezone
+            self._set_timezone()
         return result
 
     def odu_for_idu(self, idu: IndoorUnit) -> OutdoorUnit | None:

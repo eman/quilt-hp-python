@@ -915,3 +915,36 @@ def test_partial_sensor_update_keeps_the_dates_of_the_other_blocks() -> None:
     assert (sensor.controls_updated_at, sensor.relationships_updated_at) == (LATER, LATER)
     _apply_all(current, _snapshot(2, T0, T0))
     assert _values(current, DATED) == {1}
+
+
+@pytest.mark.parametrize("newest_has_it", [True, False])
+def test_what_a_later_fetch_found_is_passed_on(newest_has_it: bool) -> None:
+    """Also when neither of the first two snapshots names the object."""
+    now = time.monotonic()
+    held = _fetched(_snapshot(1, T0, T0) if newest_has_it else _empty(), now - 1)
+    first = _fetched(_empty(), now - 3)
+    first.keep_newer_reports(held)
+    second = _fetched(_empty() if newest_has_it else _snapshot(1, T0, T0), now - 2)
+    second.keep_newer_reports(first)
+    assert _ids(second) == (ALL if newest_has_it else NONE)
+
+
+@pytest.mark.parametrize("held_is_later", [True, False])
+def test_late_update_does_not_bring_back_an_object_missing_from_the_later_fetch(
+    held_is_later: bool,
+) -> None:
+    now = time.monotonic()
+    fresh = _fetched(_snapshot(1, T0, T0) if held_is_later else _empty(), now - 2)
+    held = _empty() if held_is_later else _snapshot(1, T0, T0)
+    fresh.keep_newer_reports(_fetched(held, now - 1 if held_is_later else now - 3))
+    _apply_all(fresh, _snapshot(2, LATER, LATER))
+    assert _ids(fresh) == NONE
+
+
+async def test_no_timezone_without_locations() -> None:
+    current = _snapshot(1, T0, T0)
+    fresh = await _refetch(
+        current, _snapshot(1, T0, T0), during=lambda: current.remove("location", "x")
+    )
+    assert current.timezone is None
+    assert fresh.timezone is None
