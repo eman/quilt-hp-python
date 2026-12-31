@@ -18,9 +18,10 @@ from quilt_hp.models.enums import ComfortSettingType, WifiConnectionState
 from quilt_hp.models.indoor_unit import IndoorUnit
 from quilt_hp.models.qsm import QuiltSmartModule
 from quilt_hp.models.schedule import ScheduleDay
+from quilt_hp.models.sensor import RemoteSensor
 from quilt_hp.models.software_update import SoftwareUpdateInfo
 from quilt_hp.models.space import Space
-from quilt_hp.models.system import SystemSnapshot
+from quilt_hp.models.system import _SNAPSHOT_LISTS, SystemSnapshot
 from quilt_hp.services.hds import _now_ts
 from tests.client_harness import connect
 
@@ -31,6 +32,19 @@ if TYPE_CHECKING:
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 DAY = timedelta(days=1)
 LATER = T0 + timedelta(milliseconds=400)  # same second: whole seconds can't order these
+
+
+def _linked(p: hds.HomeDatastoreSystem) -> tuple[Any, ...]:
+    """The lists of objects whose links to others are merged by date."""
+    return (
+        p.spaces,
+        p.indoor_units,
+        p.outdoor_units,
+        p.controllers,
+        p.quilt_smart_modules,
+        p.remote_sensors,
+        p.controller_remote_sensors,
+    )
 
 
 def _date_blocks(p: hds.HomeDatastoreSystem, at: datetime) -> None:
@@ -49,6 +63,9 @@ def _date_blocks(p: hds.HomeDatastoreSystem, at: datetime) -> None:
         dial.controls,
         dial.settings,
         qsm.controls,
+        p.remote_sensors[0].controls,
+        p.controller_remote_sensors[0].controls,
+        *(kind[0].relationships for kind in _linked(p)),
         p.comfort_settings[0].attributes,
         p.schedule_days[0].attributes,
         p.schedule_weeks[0].days[0],
@@ -114,6 +131,17 @@ def _system(n: int, config_at: datetime, report_at: datetime) -> hds.HomeDatasto
     dial.state.calculated_ambient_temperature_c = n
     p.quilt_smart_modules[0].controls.led_color_code = n
     p.quilt_smart_modules[0].state.als_illuminance_raw = n
+    for sensor in (p.remote_sensors[0], p.controller_remote_sensors[0]):
+        sensor.controls.control_mode = n  # type: ignore[assignment]
+    space.relationships.parent_space_id = f"floor {n}"
+    idu.relationships.space_id = p.outdoor_units[0].relationships.space_id = f"room {n}"
+    idu.relationships.outdoor_unit_id = f"outdoor {n}"
+    idu.relationships.hardware_id = f"hardware {n}"
+    idu.relationships.quilt_smart_module_id = f"module {n}"
+    dial.relationships.space_id = f"room {n}"
+    p.quilt_smart_modules[0].relationships.software_update_info_id = f"update {n}"
+    p.remote_sensors[0].relationships.indoor_unit_id = f"unit {n}"
+    p.controller_remote_sensors[0].relationships.controller_id = f"dial {n}"
     p.remote_sensors[0].state.ambient_temperature_c = n
     p.controller_remote_sensors[0].state.ambient_temperature_c = n
     for device in (dial, p.quilt_smart_modules[0]):
@@ -149,6 +177,18 @@ CONFIG: dict[str, Callable[[SystemSnapshot], Any]] = {
     "home name": lambda s: s.locations[0].name[-1],
     "update name": lambda s: s.software_update_infos[0].target_version[-1],
     "module led": lambda s: s.quilt_smart_modules[0].led_color_code,
+    "sensor mode": lambda s: s.remote_sensors[0].control_mode,
+    "dial sensor mode": lambda s: s.controller_remote_sensors[0].control_mode,
+    "room's floor": lambda s: s.spaces[0].parent_space_id[-1],  # type: ignore[index]
+    "unit's room": lambda s: s.indoor_units[0].space_id[-1],
+    "unit's outdoor unit": lambda s: s.indoor_units[0].outdoor_unit_id[-1],  # type: ignore[index]
+    "unit's hardware": lambda s: s.indoor_units[0].hardware_id[-1],  # type: ignore[index]
+    "unit's module": lambda s: s.indoor_units[0].qsm_id[-1],  # type: ignore[index]
+    "outdoor unit's room": lambda s: s.outdoor_units[0].space_id[-1],
+    "dial's room": lambda s: s.controllers[0].space_id[-1],
+    "module's update": lambda s: s.quilt_smart_modules[0].software_update_info_id[-1],  # type: ignore[index]
+    "sensor's unit": lambda s: s.remote_sensors[0].indoor_unit_id[-1],
+    "dial sensor's dial": lambda s: s.controller_remote_sensors[0].controller_id[-1],
 }
 # Objects that are sent whole: the last to arrive wins, and a fetch replaces them.
 WHOLE = {
@@ -746,3 +786,132 @@ def test_a_late_update_replaces_a_whole_object() -> None:
     assert current.comfort_settings == late.comfort_settings
     assert current.locations == late.locations
     assert current.software_update_infos == late.software_update_infos
+
+
+def _ids(snap: SystemSnapshot) -> dict[str, list[str]]:
+    return {kind: [e.id for e in getattr(snap, attr)] for kind, attr in _SNAPSHOT_LISTS.items()}
+
+
+ALL = {kind: ["x"] for kind in _SNAPSHOT_LISTS}
+NONE: dict[str, list[str]] = {kind: [] for kind in _SNAPSHOT_LISTS}
+
+
+def _empty() -> SystemSnapshot:
+    return SystemSnapshot.from_proto(hds.HomeDatastoreSystem())
+
+
+def _remove_all(snap: SystemSnapshot) -> None:
+    for kind in _SNAPSHOT_LISTS:
+        snap.remove(kind, "x")
+
+
+async def test_objects_removed_during_a_fetch_stay_removed() -> None:
+    current = _snapshot(1, T0, T0)
+    fresh = await _refetch(current, _snapshot(1, T0, T0), during=lambda: _remove_all(current))
+    assert _ids(fresh) == NONE
+    _apply_all(fresh, _snapshot(2, LATER, LATER))  # was in flight when they were removed
+    assert _ids(fresh) == NONE
+
+
+async def test_objects_added_during_a_fetch_are_kept() -> None:
+    current = _empty()
+    update = _snapshot(2, LATER, LATER)
+    fresh = await _refetch(current, _empty(), during=lambda: _apply_all(current, update))
+    assert _ids(fresh) == ALL
+    assert _values(fresh, CONFIG | REPORTS) == {2}
+    fresh.spaces[0].active_comfort_setting_type = ComfortSettingType.AWAY
+    assert current.spaces[0].active_comfort_setting_type is None  # not shared
+
+
+async def test_a_fetch_decides_about_objects_added_or_removed_before_it_began() -> None:
+    current = _empty()
+    _apply_all(current, _snapshot(1, T0, T0))
+    assert _ids(await _refetch(current, _empty())) == NONE
+
+    current = _snapshot(1, T0, T0)
+    _remove_all(current)
+    fresh = await _refetch(current, _snapshot(1, T0, T0))
+    assert _ids(fresh) == ALL
+    _apply_all(fresh, _snapshot(2, LATER, LATER))
+    assert _values(fresh, CONFIG | REPORTS) == {2}
+
+
+async def test_late_update_does_not_bring_back_an_object_removed_before_the_fetch() -> None:
+    current = _snapshot(1, T0, T0)
+    _remove_all(current)
+    fresh = await _refetch(current, _empty())
+    _apply_all(fresh, _snapshot(2, LATER, LATER))
+    assert _ids(fresh) == NONE
+
+
+def _fetched(snap: SystemSnapshot, started: float) -> SystemSnapshot:
+    snap._mark_fetched(started)
+    return snap
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_an_earlier_fetch_does_not_undo_what_a_later_one_found(exists: bool) -> None:
+    now = time.monotonic()
+    states = _empty(), _snapshot(1, T0, T0)
+    first, second = _fetched(states[not exists], now - 2), _fetched(states[exists], now - 1)
+    first.keep_newer_reports(second)
+    assert _ids(first) == (ALL if exists else NONE)
+
+
+@pytest.mark.parametrize("exists", [True, False])
+def test_additions_and_removals_are_passed_on_to_an_overlapping_fetch(exists: bool) -> None:
+    now = time.monotonic()
+    make = _empty if exists else (lambda: _snapshot(1, T0, T0))
+    held, first, second = (_fetched(make(), now - n) for n in (3, 2, 1))
+    if exists:
+        _apply_all(held, _snapshot(2, LATER, LATER))
+    else:
+        _remove_all(held)
+    first.keep_newer_reports(held)
+    second.keep_newer_reports(first)
+    assert _ids(second) == (ALL if exists else NONE)
+
+
+@pytest.mark.parametrize("removed_first", [True, False])
+def test_the_last_word_on_an_object_wins_among_several_snapshots(removed_first: bool) -> None:
+    now = time.monotonic()
+    fresh = _fetched(_snapshot(1, T0, T0), now - 3)
+    removed, refetched = (
+        _fetched(_snapshot(1, T0, T0), now - 4),
+        _fetched(_snapshot(1, T0, T0), now - 2),
+    )
+    _remove_all(removed)
+    for held in (removed, refetched) if removed_first else (refetched, removed):
+        fresh.keep_newer_reports(held)
+    assert _ids(fresh) == NONE
+
+
+def test_a_snapshot_of_unknown_age_decides_which_objects_there_are() -> None:
+    held = _snapshot(1, T0, T0)
+    _remove_all(held)
+    fresh = _snapshot(1, T0, T0)
+    fresh.keep_newer_reports(held)
+    assert _ids(fresh) == ALL
+
+
+async def test_removed_preset_no_longer_types_its_room() -> None:
+    system = _system(1, T0, T0)
+    system.spaces[0].controls.comfort_setting_id = "x"
+    system.comfort_settings[0].attributes.type = ComfortSettingType.AWAY  # type: ignore[assignment]
+    current = SystemSnapshot.from_proto(system)
+    fresh = await _refetch(
+        current,
+        SystemSnapshot.from_proto(system),
+        during=lambda: current.remove("comfort_setting", "x"),
+    )
+    assert fresh.spaces[0].active_comfort_setting_type is None
+
+
+def test_partial_sensor_update_keeps_the_dates_of_the_other_blocks() -> None:
+    current = _snapshot(1, LATER, T0)
+    diff = hds.RemoteSensor(header=hds.EntityMetadata(object_id="x"))
+    diff.state.ambient_temperature_c = 2
+    sensor = current.apply_remote_sensor(RemoteSensor.from_proto(diff))
+    assert (sensor.controls_updated_at, sensor.relationships_updated_at) == (LATER, LATER)
+    _apply_all(current, _snapshot(2, T0, T0))
+    assert _values(current, DATED) == {1}

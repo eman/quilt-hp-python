@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any, cast
 
 from quilt_hp.models._helpers import (
+    block_updated_at,
     enum_or,
     lookup_hardware,
     missing_blocks,
@@ -54,6 +55,8 @@ class OutdoorUnit:
     unknown_hvac_state: int = 0  # wire value of hvac_state if not known here, else 0
     state_updated_at: datetime | None = None
     """When ``hvac_state`` was reported."""
+    relationships_updated_at: datetime | None = None
+    """``relationships.updated_ts``: when the links to other objects last changed."""
     missing_blocks: frozenset[str] = field(default=frozenset(), compare=False, repr=False)
     """The blocks the server's message left out, as a partial stream update does, of:
     ``state``, ``relationships``.
@@ -107,5 +110,6 @@ class OutdoorUnit:
                 else None
             ),
             created_at=timestamp_or_none(getattr(cast("Any", proto).header, "created_ts", None)),
+            relationships_updated_at=block_updated_at(proto, "relationships"),
             missing_blocks=missing_blocks(proto, "state", "relationships"),
         )

@@ -14,20 +14,26 @@
   `stream(debounce_s=...)` follow the same rule.
 - Changes made through the library are dated to the fraction of a second. Dated in whole seconds,
   one could lose to another change made just before it.
+- **An object deleted during a fetch no longer comes back, and one added meanwhile no longer
+  disappears.** A late update can't bring back an object that was deleted before the fetch either.
+- A late update or an overlapping fetch no longer undoes a newer change to the links between objects,
+  such as the room an indoor unit belongs to, or to a remote sensor's `control_mode`.
 
 ### Changed
-- Stream updates to the controls and settings of rooms and devices are ordered by the date of the
-  changed part itself, not the header's.
+- Stream updates to the controls, settings and relationships of rooms, devices and sensors are
+  ordered by the date of the changed part itself, not the header's.
 - Comfort settings, schedule days and weeks, locations and software updates are no longer compared
   by date. The update that arrives last wins, and a fetch replaces them.
 - New fields say when a part was last changed: `settings_updated_at` on rooms, indoor units and
-  Dials, `attributes_updated_at` on comfort settings, locations and software updates, and
-  `controls_updated_at` on locations.
+  Dials, `attributes_updated_at` on comfort settings, locations and software updates,
+  `controls_updated_at` on locations and remote sensors, and `relationships_updated_at` on rooms,
+  devices and remote sensors.
 - A date from a fast clock is never taken to be later than when it was received, also once it has
   passed.
-- `get_snapshot()` and `keep_newer_reports()` take the controls and settings of rooms and
-  devices from the fetch, except what an update changed after the fetch began. A copy with a wrong
-  date is thus corrected by the next fetch. Device reports are compared by date as before.
+- `get_snapshot()` and `keep_newer_reports()` take the controls, settings and relationships of
+  rooms, devices and sensors from the fetch, except what an update changed after the fetch began. A
+  copy with a wrong date is thus corrected by the next fetch. Device reports are compared by date as
+  before.
 
 ## [0.7.6] - 2026-12-19
 
